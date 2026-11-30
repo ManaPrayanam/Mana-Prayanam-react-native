@@ -1,7 +1,8 @@
 import 'react-native-gesture-handler';
 import { GestureHandlerRootView } from 'react-native-gesture-handler';
-import { Stack } from 'expo-router';
+import { Stack, useRouter, useSegments } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
+import { useEffect } from 'react';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import {
   configureReanimatedLogger,
@@ -10,7 +11,6 @@ import {
 import { SessionProvider, useSession } from '@/auth/session';
 import { color } from '@/theme/brand';
 
-// Hide Reanimated "Dependencies…web" warnings from navigation libs on native
 configureReanimatedLogger({
   level: ReanimatedLogLevel.error,
   strict: false,
@@ -24,12 +24,32 @@ const screenOptions = {
   headerBackButtonDisplayMode: 'minimal' as const,
 };
 
+const AUTH_SCREENS = new Set(['login', 'register', 'verify-otp']);
+
 function Navigation() {
   const { session, loading } = useSession();
   const signedIn = Boolean(session);
-  const isDriver = session?.user.role === 'driver';
+  const router = useRouter();
+  const segments = useSegments();
 
-  // Avoid mounting Protected stacks while session is still restoring
+  useEffect(() => {
+    if (loading) return;
+    const root = String(segments[0] ?? '');
+
+    if (!signedIn) {
+      // Always land on login after sign-out / when logged out
+      if (!AUTH_SCREENS.has(root)) {
+        router.replace('/login');
+      }
+      return;
+    }
+
+    // Logged in — leave auth screens
+    if (!root || AUTH_SCREENS.has(root) || root === 'index' || root === 'explore') {
+      router.replace('/(tabs)');
+    }
+  }, [loading, signedIn, segments, router]);
+
   if (loading) {
     return (
       <View style={styles.boot}>
@@ -38,46 +58,41 @@ function Navigation() {
     );
   }
 
+  // Keep every screen mounted — Stack.Protected was leaving a blank stack on APK sign-out.
   return (
     <Stack screenOptions={screenOptions}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="explore" options={{ headerShown: false }} />
-      <Stack.Protected guard={!signedIn}>
-        <Stack.Screen name="login" options={{ headerShown: false }} />
-        <Stack.Screen name="register" options={{ headerShown: false }} />
-        <Stack.Screen name="verify-otp" options={{ headerShown: false }} />
-      </Stack.Protected>
-      <Stack.Protected guard={signedIn}>
-        <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
-        <Stack.Screen
-          name="destination"
-          options={{
-            headerShown: false,
-            animation: 'slide_from_right',
-            gestureEnabled: true,
-          }}
-        />
-        <Stack.Screen
-          name="pick-on-map"
-          options={{
-            headerShown: false,
-            animation: 'slide_from_right',
-            gestureEnabled: true,
-          }}
-        />
-        <Stack.Screen
-          name="ride-quote"
-          options={{
-            headerShown: false,
-            animation: 'slide_from_right',
-            gestureEnabled: true,
-          }}
-        />
-        <Stack.Screen name="ride/[id]" options={{ title: 'Mana Prayanam' }} />
-      </Stack.Protected>
-      <Stack.Protected guard={isDriver}>
-        <Stack.Screen name="vehicles" options={{ title: 'Mana Prayanam' }} />
-      </Stack.Protected>
+      <Stack.Screen name="login" options={{ headerShown: false }} />
+      <Stack.Screen name="register" options={{ headerShown: false }} />
+      <Stack.Screen name="verify-otp" options={{ headerShown: false }} />
+      <Stack.Screen name="(tabs)" options={{ headerShown: false }} />
+      <Stack.Screen
+        name="destination"
+        options={{
+          headerShown: false,
+          animation: 'slide_from_right',
+          gestureEnabled: true,
+        }}
+      />
+      <Stack.Screen
+        name="pick-on-map"
+        options={{
+          headerShown: false,
+          animation: 'slide_from_right',
+          gestureEnabled: true,
+        }}
+      />
+      <Stack.Screen
+        name="ride-quote"
+        options={{
+          headerShown: false,
+          animation: 'slide_from_right',
+          gestureEnabled: true,
+        }}
+      />
+      <Stack.Screen name="ride/[id]" options={{ title: 'Mana Prayanam' }} />
+      <Stack.Screen name="vehicles" options={{ title: 'Mana Prayanam' }} />
     </Stack>
   );
 }
@@ -94,7 +109,7 @@ export default function Layout() {
 }
 
 const styles = StyleSheet.create({
-  root: { flex: 1 },
+  root: { flex: 1, backgroundColor: color.canvas },
   boot: {
     flex: 1,
     alignItems: 'center',

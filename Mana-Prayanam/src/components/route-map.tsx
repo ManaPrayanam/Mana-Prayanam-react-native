@@ -206,7 +206,7 @@ try {
     });
   }
 
-  /** Zoom tight around pickup + nearby fleet — not the full trip. */
+  /** Zoom tight around pickup + nearby fleet. */
   function fitPickupArea(fleetPts) {
     const bounds = new maplibregl.LngLatBounds(pickup, pickup);
     (fleetPts || []).forEach((p) => bounds.extend([p.lng, p.lat]));
@@ -220,14 +220,43 @@ try {
     });
   }
 
+  /** Zoom out so the full pickup → drop trip is visible above the sheet. */
+  function fitFullTrip() {
+    const bounds = new maplibregl.LngLatBounds(pickup, pickup);
+    bounds.extend(drop);
+    (route || []).forEach(function(c) {
+      if (c && c.length >= 2) bounds.extend(c);
+    });
+    try {
+      map.stop();
+      map.fitBounds(bounds, {
+        padding: visiblePad(),
+        maxZoom: 14.2,
+        duration: 0,
+      });
+      setTimeout(function() {
+        try {
+          map.fitBounds(bounds, {
+            padding: visiblePad(),
+            maxZoom: 14.2,
+            duration: 500,
+          });
+        } catch (_) {}
+      }, 250);
+    } catch (_) {
+      const mid = [(pickup[0] + drop[0]) / 2, (pickup[1] + drop[1]) / 2];
+      map.jumpTo({ center: mid, zoom: 12.5 });
+    }
+  }
+
   function visiblePad() {
-    const h = map.getContainer().clientHeight;
+    const h = map.getContainer().clientHeight || 700;
     return {
-      top: 56,
-      left: 36,
-      right: 44,
-      // Keep center in the visible map ABOVE the sheet (not under it)
-      bottom: Math.round(h * bottomPad) + 24,
+      top: 72,
+      left: 40,
+      right: 40,
+      // Keep route in the visible map ABOVE the quote sheet
+      bottom: Math.min(Math.round(h * Math.max(bottomPad, 0.55)) + 28, h - 180),
     };
   }
 
@@ -242,7 +271,8 @@ try {
   window.resetNorth = function() {
     map.easeTo({ bearing: 0, duration: 350 });
   };
-  window.fitRoute = function() { fitPickupArea(); };
+  window.fitRoute = function() { fitFullTrip(); };
+  window.fitPickupArea = function() { fitPickupArea(fleetFromNearby()); };
   const fleetMarkers = [];
   let radarMarker = null;
   let driverMarker = null;
@@ -671,7 +701,8 @@ try {
       fleetMarkers.push(marker);
     });
 
-    fitPickupArea(fleet);
+    // Quote screen: show full pickup → drop route (not just pickup area)
+    fitFullTrip();
     post({ type: 'ready' });
   });
   map.on('error', () => post({ type: 'error' }));

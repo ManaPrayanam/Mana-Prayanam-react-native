@@ -124,7 +124,7 @@ export function CustomerSignup() {
                 accessibilityState={{ expanded: genderOpen }} style={styles.dropdown}
                 onPress={() => { Keyboard.dismiss(); setGenderOpen(!genderOpen); }}>
                 <Text style={authStyles.fieldLabel}>Gender</Text>
-                <Text style={gender ? authStyles.link : authStyles.note}>
+                <Text style={[styles.genderValue, !gender && styles.genderPlaceholder]}>
                   {genders.find(([value]) => value === gender)?.[1] ?? 'Select gender'}
                 </Text>
                 <Text accessible={false} style={styles.chevron}>{genderOpen ? '▴' : '▾'}</Text>
@@ -134,7 +134,7 @@ export function CustomerSignup() {
                   <Pressable key={value} accessibilityRole="button" accessibilityState={{ selected: gender === value }}
                     onPress={() => { setGender(value); setGenderOpen(false); }}
                     style={[styles.option, gender === value && styles.selected]}>
-                    <Text style={authStyles.link}>{label}</Text>
+                    <Text style={styles.genderValue}>{label}</Text>
                   </Pressable>
                 ))}
               </View>}
@@ -201,6 +201,8 @@ const styles = StyleSheet.create({
   sectionTitle: { color: '#171717', fontSize: 20, fontWeight: '700', marginBottom: 4 },
   dropdown: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center',
     minHeight: 58, paddingHorizontal: 14, borderWidth: 1, borderColor: '#DADADA', borderRadius: 17 },
+  genderValue: { flex: 1, color: '#000000', fontSize: 16 },
+  genderPlaceholder: { color: '#676767' },
   chevron: { color: '#171717', fontSize: 30 },
   options: { marginTop: 4, borderWidth: 1, borderColor: '#DADADA', borderRadius: 12, overflow: 'hidden' },
   option: { minHeight: 44, justifyContent: 'center', paddingHorizontal: 14 },

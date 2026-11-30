@@ -25,14 +25,9 @@ export default function HomeTab() {
     );
   }
 
-  // While logout tears down protected routes, keep a solid boot screen
-  // instead of returning null (that caused the white flash).
+  // While logout tears down protected routes, keep brand tint (not white).
   if (!session) {
-    return (
-      <View style={styles.boot}>
-        <ActivityIndicator size="large" color={color.brand} />
-      </View>
-    );
+    return <View style={styles.boot} />;
   }
   return session.user.role === 'driver' ? <DriverScreen /> : <RequestScreen />;
 }

@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Dimensions,
   Image,
-  type LayoutChangeEvent,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
   Pressable,
@@ -109,25 +108,14 @@ export function RequestScreen() {
   const [promoIndex, setPromoIndex] = useState(0);
   const promoScrollRef = useRef<{ scrollTo: (o: { x: number; animated?: boolean }) => void } | null>(null);
   const promoIndexRef = useRef(0);
+  // Same coordinate space as MapBottomSheet host (LOCKED_H = window height).
+  // Do NOT use onLayout page height — tab bar / APK inset makes that shorter and
+  // parks the locate FAB inside the sheet.
   const sheetPosition = useSharedValue(SCREEN_H - SHEET_MID_H);
-  const pageHeight = useSharedValue(SCREEN_H);
-  const pageLaidOut = useRef(false);
-
-  const onPageLayout = useCallback((e: LayoutChangeEvent) => {
-    const h = e.nativeEvent.layout.height;
-    // Lock first stable height — ignore keyboard shrink/expand (that bounced the sheet).
-    if (!pageLaidOut.current && h > 0) {
-      pageLaidOut.current = true;
-      pageHeight.value = h;
-      return;
-    }
-    if (h > pageHeight.value) {
-      pageHeight.value = h;
-    }
-  }, [pageHeight]);
 
   const fabStyle = useAnimatedStyle(() => {
-    const bottom = pageHeight.value - sheetPosition.value + FAB_GAP;
+    const sheetVisibleH = SCREEN_H - sheetPosition.value;
+    const bottom = sheetVisibleH + FAB_GAP;
     return { bottom: bottom > FAB_GAP ? bottom : FAB_GAP };
   });
 
@@ -360,7 +348,7 @@ export function RequestScreen() {
   }, [applyGps]);
 
   return (
-    <View style={styles.page} onLayout={onPageLayout}>
+    <View style={styles.page}>
       <View style={styles.mapLayer} pointerEvents="auto">
         {gpsOrigin ? (
           <LocationMap

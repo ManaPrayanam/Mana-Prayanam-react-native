@@ -57,12 +57,18 @@ export function AccountScreen() {
         label="Sign out"
         secondary
         disabled={busy}
-        onPress={() => submit(async () => {
-          // Clear session, then replace onto welcome in one step.
-          // Avoids blank tabs + competing navigates that flash white/black.
-          await signOut();
-          router.replace('/');
-        })}
+        onPress={() => {
+          if (busy) return;
+          setBusy(true);
+          void (async () => {
+            try {
+              await signOut();
+            } catch {
+              // still go to login
+            }
+            router.replace('/login');
+          })();
+        }}
       />
     </Screen>
   );

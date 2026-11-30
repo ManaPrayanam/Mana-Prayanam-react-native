@@ -162,6 +162,17 @@ export function RideQuoteScreen() {
     void load();
   }, [load, draftTick]);
 
+  // After quote loads, frame the full pickup → drop trip on the map
+  useEffect(() => {
+    if (!quote || phase !== 'quote') return;
+    const t1 = setTimeout(() => mapRef.current?.fitRoute(), 200);
+    const t2 = setTimeout(() => mapRef.current?.fitRoute(), 700);
+    return () => {
+      clearTimeout(t1);
+      clearTimeout(t2);
+    };
+  }, [quote, phase]);
+
   function chooseVehicle(next: Vehicle) {
     setVehicle(next);
     setRideDraft({ vehicle: next });

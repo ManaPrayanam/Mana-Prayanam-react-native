@@ -2,7 +2,6 @@ import { Redirect } from 'expo-router';
 import { ActivityIndicator, StyleSheet, View } from 'react-native';
 import { useSession } from '@/auth/session';
 import { Button, Feedback, Screen } from '@/components/ridego-ui';
-import { WelcomeScreen } from '@/screens/welcome-screen';
 import { color } from '@/theme/brand';
 
 export default function RootIndex() {
@@ -26,7 +25,7 @@ export default function RootIndex() {
   }
 
   if (session) return <Redirect href="/(tabs)" />;
-  return <WelcomeScreen />;
+  return <Redirect href="/login" />;
 }
 
 const styles = StyleSheet.create({
@@ -34,6 +33,6 @@ const styles = StyleSheet.create({
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: color.tint,
+    backgroundColor: color.canvas,
   },
 });

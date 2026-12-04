@@ -150,6 +150,11 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
   0%{transform:translate(-50%,-50%) scale(0.15);opacity:.75}
   100%{transform:translate(-50%,-50%) scale(1);opacity:0}
 }
+.dist-pill{
+  background:#fff;color:#16241B;border-radius:8px;padding:8px 12px;
+  font:600 15px -apple-system,BlinkMacSystemFont,sans-serif;
+  box-shadow:0 2px 10px rgba(0,0,0,.22);white-space:nowrap;
+}
 .eta-pill{
   background:#159447;color:#fff;border-radius:16px;padding:7px 12px;
   font:700 12px -apple-system,BlinkMacSystemFont,sans-serif;
@@ -552,17 +557,22 @@ try {
   function forceFrameDriverOrigin(a, b) {
     const dLng = Math.abs(a[0] - b[0]);
     const dLat = Math.abs(a[1] - b[1]);
-    const span = Math.max(dLng, dLat, 0.012);
-    let zoom = 11.4;
-    if (span < 0.01) zoom = 13;
-    else if (span < 0.014) zoom = 12.4;
-    else if (span < 0.02) zoom = 11.9;
-    else if (span < 0.028) zoom = 11.5;
-    else zoom = 11.1;
-    // Shift center south so the pair sits in the upper visible area above the sheet
-    const center = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2 - dLat * 0.28];
+    // Zoom in as close as possible while the vehicle and the pickup both stay visible
+    // above the bottom sheet (street level, like ride apps), not a fixed city-wide zoom.
     try { map.stop(); } catch (_) {}
-    map.jumpTo({ center: center, zoom: zoom });
+    try {
+      const bounds = new maplibregl.LngLatBounds(a, a);
+      bounds.extend(b);
+      const pad = visiblePad();
+      map.fitBounds(bounds, {
+        padding: { top: pad.top + 40, left: 56, right: 56, bottom: pad.bottom + 24 },
+        maxZoom: 16.6,
+        duration: 0,
+      });
+    } catch (_) {
+      const span = Math.max(dLng, dLat, 0.004);
+      map.jumpTo({ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], zoom: span < 0.01 ? 14.6 : 13.4 });
+    }
   }
 
   window.forceShowDriverOrigin = function(driverLng, driverLat) {
@@ -646,7 +656,7 @@ try {
         type: 'line',
         source: 'approach',
         layout: { 'line-join': 'round', 'line-cap': 'round' },
-        paint: { 'line-color': '#159447', 'line-width': 6, 'line-opacity': 0.95 },
+        paint: { 'line-color': '#16241B', 'line-width': 5, 'line-opacity': 0.95 },
       });
     }
 
@@ -687,11 +697,31 @@ try {
     setDriverPoint(start);
 
     const startMins = Math.max(1, Math.round(mins) || 8);
+    // Road distance still to go, shown in a white pill half-way along the remaining route.
+    const segKm = [];
+    for (let k = 1; k < path.length; k++) segKm.push(kmBetween(path[k - 1], path[k]));
+    function remainingFrom(i) {
+      let km = 0;
+      for (let k = Math.max(0, i); k < segKm.length; k++) km += segKm[k];
+      return km;
+    }
+    function midpointFrom(i) {
+      const half = remainingFrom(i) / 2;
+      let acc = 0;
+      for (let k = Math.max(0, i); k < segKm.length; k++) {
+        if (acc + segKm[k] >= half) return path[k + 1];
+        acc += segKm[k];
+      }
+      return path[path.length - 1];
+    }
+    function distText(km) {
+      return km < 1 ? (Math.max(10, Math.round(km * 100) * 10)) + ' meters' : km.toFixed(1) + ' km';
+    }
     const tag = document.createElement('div');
-    tag.className = 'eta-pill';
-    tag.textContent = startMins + ' mins away';
-    etaMarker = new maplibregl.Marker({ element: tag, offset: [0, -58], anchor: 'bottom' })
-      .setLngLat(start)
+    tag.className = 'dist-pill';
+    tag.textContent = distText(remainingFrom(0));
+    etaMarker = new maplibregl.Marker({ element: tag, anchor: 'center' })
+      .setLngLat(midpointFrom(0))
       .addTo(map);
     post({ type: 'approachEta', mins: startMins, arrived: false });
 
@@ -769,8 +799,8 @@ try {
       if (t < 0.94) {
         if (etaMarker) {
           try {
-            etaMarker.setLngLat(cur);
-            tag.textContent = remainMin + ' mins away';
+            etaMarker.setLngLat(midpointFrom(idx));
+            tag.textContent = distText(remainingFrom(idx));
           } catch (_) {}
         }
         if (remainMin !== lastPosted) {
@@ -812,7 +842,12 @@ try {
     setTripRouteVisible(false);
     if (dropPinMarker) dropPinMarker.getElement().style.display = 'none';
     if (dropTagMarker) dropTagMarker.getElement().style.display = 'none';
-    if (pickupTagMarker) pickupTagMarker.getElement().style.display = 'none';
+    if (pickupTagMarker) {
+      const tagEl = pickupTagMarker.getElement();
+      tagEl.style.display = '';
+      const span = tagEl.querySelector('span');
+      if (span) span.textContent = 'Pickup spot';
+    }
     if (pickDotMarker) pickDotMarker.getElement().style.display = '';
 
     const mins = etaMin || 8;
@@ -1069,6 +1104,9 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
           function hardZoom() {
             var m = window.__map;
             if (!m) return;
+            try {
+              if (window.forceShowDriverOrigin) { window.forceShowDriverOrigin(lng, lat); return; }
+            } catch (e) {}
             try { m.stop(); } catch (e) {}
             try { m.jumpTo({ center: center, zoom: zoom }); } catch (e) {}
           }

@@ -176,11 +176,6 @@ export function ConfirmPickupScreen() {
     );
   }
 
-  const summary = [
-    booking.vehicle === 'bike' ? 'Bike' : 'Auto',
-    booking.paymentMethod === 'upi' ? 'UPI' : booking.paymentMethod === 'card' ? 'Card' : 'Cash',
-    booking.payableInr != null ? `₹${booking.payableInr}` : null,
-  ].filter(Boolean).join(' · ');
 
   return (
     <View style={styles.root}>
@@ -253,7 +248,6 @@ export function ConfirmPickupScreen() {
             <View style={styles.addrDot} />
             <View style={styles.flex}>
               <Text style={styles.address} numberOfLines={2}>{geocoding ? 'Finding address…' : address}</Text>
-              <Text style={styles.sub} numberOfLines={1}>{summary}</Text>
             </View>
             <Pressable
               accessibilityRole="button"
@@ -268,9 +262,7 @@ export function ConfirmPickupScreen() {
             <Text style={styles.warn}>
               That&apos;s {Math.round(movedM)} m from the pickup your fare was for. Move the pin closer, or go back and change the pickup.
             </Text>
-          ) : (
-            <Text style={styles.hint}>Drag the map to put the pin exactly where you&apos;ll wait.</Text>
-          )}
+          ) : null}
           {error ? <Text style={styles.error}>{error}</Text> : null}
           <Pressable
             accessibilityRole="button"

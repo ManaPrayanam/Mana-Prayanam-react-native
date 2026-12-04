@@ -1,8 +1,9 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
+import { router, Stack } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
+  BackHandler,
   FlatList,
   Keyboard,
   Pressable,
@@ -20,6 +21,7 @@ import { LocationMap, type LocationMapHandle } from '@/components/location-map';
 import { rememberBookedRide } from '@/location/booked-ride';
 import { clearPendingBooking, getPendingBooking } from '@/location/pending-booking';
 import { setRideDraft } from '@/location/ride-draft';
+import { LiveRideScreen } from '@/screens/live-ride-screen';
 import { color } from '@/theme/brand';
 
 /** The fare was quoted for the original pickup, so the pin may move only this far. */
@@ -67,6 +69,18 @@ export function ConfirmPickupScreen() {
   const [searching, setSearching] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  /** Once booked, this same screen becomes the live ride (searching → driver → trip …). */
+  const [bookedId, setBookedId] = useState<string | null>(null);
+
+  // After booking, Back leaves the ride screen for Home (not back to the fare screen).
+  useEffect(() => {
+    if (!bookedId) return;
+    const sub = BackHandler.addEventListener('hardwareBackPress', () => {
+      router.replace('/(tabs)');
+      return true;
+    });
+    return () => sub.remove();
+  }, [bookedId]);
 
   useEffect(() => () => {
     if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
@@ -150,7 +164,9 @@ export function ConfirmPickupScreen() {
       setRideDraft({ pickupLabel, pickup: center, vehicle: booking.vehicle });
       clearPendingBooking();
       rememberBookedRide(ride);
-      router.replace({ pathname: '/ride/[id]', params: { id: ride.id } });
+      Keyboard.dismiss();
+      // Stay on this screen: it turns into "Finding your …" and follows the ride from here.
+      setBookedId(ride.id);
     } catch (err) {
       setBusy(false);
       if (err instanceof ApiError && err.status === 410) setError('This fare has expired. Go back to get a fresh fare.');
@@ -163,6 +179,15 @@ export function ConfirmPickupScreen() {
     Keyboard.dismiss();
     if (router.canGoBack()) router.back();
     else router.replace('/ride-quote');
+  }
+
+  if (bookedId) {
+    return (
+      <>
+        <Stack.Screen options={{ gestureEnabled: false }} />
+        <LiveRideScreen rideId={bookedId} />
+      </>
+    );
   }
 
   if (!booking) {

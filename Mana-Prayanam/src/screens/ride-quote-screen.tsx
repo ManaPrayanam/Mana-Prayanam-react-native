@@ -12,10 +12,9 @@ import {
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { ApiError, errorMessage } from '@/api/client';
+import { errorMessage } from '@/api/client';
 import {
   fetchRideQuote,
-  requestRide,
   snapNearbyToRoads,
   type NearbyVehicle,
   type PaymentMethod,
@@ -26,7 +25,7 @@ import { CouponSheet, type AppliedCoupon } from '@/components/coupon-sheet';
 import { PayIcon, type PayIconKind } from '@/components/payment-icons';
 import { RouteMap, type RouteMapHandle } from '@/components/route-map';
 import { SwipeToBook } from '@/components/swipe-to-book';
-import { rememberBookedRide } from '@/location/booked-ride';
+import { setPendingBooking } from '@/location/pending-booking';
 import { getRideDraft, setRideDraft } from '@/location/ride-draft';
 import { color, spacing } from '@/theme/brand';
 
@@ -158,43 +157,27 @@ export function RideQuoteScreen() {
     setRideDraft({ vehicle: next });
   }
 
-  async function book() {
+  /** Swipe to book → "Confirm the pickup spot" first; that screen creates the ride. */
+  function book() {
     if (!quote || booking) return;
     const { pickupLabel: pLabel, dropLabel: dLabel } = getRideDraft();
-    setBooking(true);
-    setError('');
-
-    // Book first, so a bad coupon or expired fare stops here instead of after the search.
     const couponOk = coupon?.prices[vehicle].ok ? coupon.code : null;
-    let ride;
-    try {
-      ride = await authenticated((token) => requestRide(
-        token,
-        pLabel || 'Current location',
-        dLabel || 'Drop',
-        vehicle,
-        quote.quoteId
-          ? {
-            quoteId: quote.quoteId,
-            couponCode: couponOk,
-            paymentMethod: payMethod.toLowerCase() as PaymentMethod,
-            pickupCoords: quote.pickup,
-            dropCoords: quote.drop,
-          }
-          : undefined,
-      ));
-    } catch (err) {
-      setBooking(false);
-      setError(errorMessage(err));
-      if (err instanceof ApiError && err.status === 410) void load(); // fare expired: get a fresh one
-      if (err instanceof ApiError && err.status === 422) setCoupon(null); // coupon no longer valid
-      return;
-    }
     setRideDraft({ vehicle });
-    // Hand the booked ride to the next screen so it shows instantly (no second request first).
-    rememberBookedRide(ride);
-    // Live ride screen: follows the real ride (searching → driver → trip → pay → rate).
-    router.replace({ pathname: '/ride/[id]', params: { id: ride.id } });
+    setPendingBooking({
+      vehicle,
+      quoteId: quote.quoteId ?? null,
+      couponCode: couponOk,
+      paymentMethod: payMethod.toLowerCase() as PaymentMethod,
+      pickup: quote.pickup,
+      pickupLabel: pLabel || 'Current location',
+      drop: quote.drop,
+      dropLabel: dLabel || 'Drop',
+      payableInr: payable ?? null,
+    });
+    // Briefly mark busy so the swipe knob springs back when the rider returns here.
+    setBooking(true);
+    router.push('/confirm-pickup');
+    setTimeout(() => setBooking(false), 500);
   }
 
   function editPickup() {
@@ -423,7 +406,7 @@ export function RideQuoteScreen() {
                 label={`book ${vehicle === 'bike' ? 'Bike' : 'Auto'} · ₹${payable}`}
                 disabled={booking}
                 loading={booking}
-                onSwipeComplete={() => { void book(); }}
+                onSwipeComplete={book}
               />
             </View>
           </>

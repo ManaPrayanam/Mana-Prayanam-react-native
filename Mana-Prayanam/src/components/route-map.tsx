@@ -986,8 +986,10 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
       ),
     }),
     // Intentionally omit `vehicle` and `nearby` — both update via injectJS (no map reload).
+    // Points are compared by VALUE: a screen that re-fetches the ride passes new objects with
+    // the same coordinates, and that must not reload the map (it wiped the search radar).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pickup, drop, route, pickupLabel, dropLabel, bottomPadRatio],
+    [pickup.lat, pickup.lng, drop.lat, drop.lng, route, pickupLabel, dropLabel, bottomPadRatio],
   );
 
   // A new fleet (e.g. road-snapped vehicles arriving after the quote) is swapped in live.

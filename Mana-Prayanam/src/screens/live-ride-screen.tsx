@@ -97,7 +97,8 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
   const [route, setRoute] = useState<{ coordinates: [number, number][]; durationMin: number | null } | null>(null);
-  const [mapReady, setMapReady] = useState(false);
+  /** Goes up each time the map (re)loads, so the stage view is applied again. */
+  const [mapReady, setMapReady] = useState(0);
   /** Vehicles placed on the roads around the pickup (fetched early, revealed after 10 s). */
   const [fleet, setFleet] = useState<NearbyVehicle[]>(NO_FLEET);
   const [fleetRevealed, setFleetRevealed] = useState(false);
@@ -274,7 +275,7 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
             pickupLabel={ride.pickup}
             dropLabel={ride.destination}
             bottomPadRatio={0.6}
-            onReady={() => setMapReady(true)}
+            onReady={() => setMapReady((n) => n + 1)}
           />
         ) : (
           <View style={styles.mapFallback} />

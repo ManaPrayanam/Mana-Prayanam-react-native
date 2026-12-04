@@ -49,6 +49,14 @@ try {
       tileSize:256,maxzoom:19,attribution:'© OpenStreetMap contributors'}},
       layers:[{id:'streets',type:'raster',source:'streets'}]}
   });
+
+  // Redraw whenever the map's size changes (e.g. it opened while the keyboard was
+  // still closing). Without this the tiles stay cut off at the old, smaller height.
+  const fitMap = () => { try { map.resize(); } catch (_) {} };
+  try { new ResizeObserver(fitMap).observe(map.getContainer()); } catch (_) {}
+  window.addEventListener('resize', fitMap);
+  [250, 700, 1500].forEach((t) => setTimeout(fitMap, t));
+  window.__fitMap = fitMap;
   const pad = () => {
     const h = map.getContainer().clientHeight;
     return {top:0,left:0,right:0,bottom:Math.round(h * window.bottomPadRatio)};
@@ -98,7 +106,11 @@ export const LocationMap = forwardRef<LocationMapHandle, Props>(function Locatio
   }), []);
 
   return (
-    <View style={styles.container} pointerEvents={locked ? 'none' : 'auto'}>
+    <View
+      style={styles.container}
+      pointerEvents={locked ? 'none' : 'auto'}
+      onLayout={() => web.current?.injectJavaScript('window.__fitMap && window.__fitMap(); true;')}
+    >
       <WebView
         ref={web}
         source={source}

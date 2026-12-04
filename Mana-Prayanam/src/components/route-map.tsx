@@ -220,6 +220,24 @@ try {
   });
   // Exposed so RN can force camera/markers even if page JS is stale
   window.__map = map;
+
+  // Redraw whenever the map's size changes (e.g. it opened while the keyboard was
+  // still closing). Without this the tiles stay cut off at the old, smaller height.
+  let lastH = 0;
+  const fitMap = () => {
+    try {
+      const h = map.getContainer().clientHeight;
+      map.resize();
+      // It grew a lot (keyboard went away): redo the last framing for the new size.
+      if (lastH && h > lastH * 1.25 && window.__reframe) window.__reframe();
+      lastH = h;
+    } catch (_) {}
+  };
+  map.once('load', () => { lastH = map.getContainer().clientHeight; });
+  try { new ResizeObserver(fitMap).observe(map.getContainer()); } catch (_) {}
+  window.addEventListener('resize', fitMap);
+  [250, 700, 1500].forEach((t) => setTimeout(fitMap, t));
+  window.__fitMap = fitMap;
   window.__pickup = pickup;
 
   /**
@@ -254,6 +272,7 @@ try {
 
   /** Zoom out so the full pickup → drop trip is visible above the sheet. */
   function fitFullTrip() {
+    window.__reframe = fitFullTrip;
     const bounds = new maplibregl.LngLatBounds(pickup, pickup);
     bounds.extend(drop);
     (route || []).forEach(function(c) {
@@ -304,6 +323,7 @@ try {
   map.on('load', reportPickupCentered);
 
   window.goToPickup = function() {
+    window.__reframe = window.goToPickup;
     map.easeTo({
       center: pickup,
       zoom: 17,
@@ -500,12 +520,9 @@ try {
     el.innerHTML = '<div class="radar-ring"></div><div class="radar-ring r2"></div><div class="radar-ring r3"></div>';
     radarMarker = new maplibregl.Marker({ element: el, anchor: 'center' })
       .setLngLat(pickup).addTo(map);
-    map.easeTo({
-      center: pickup,
-      zoom: 16.5,
-      padding: visiblePad(),
-      duration: 500,
-    });
+    const frameSearch = () => map.easeTo({ center: pickup, zoom: 16.5, padding: visiblePad(), duration: 500 });
+    window.__reframe = frameSearch;
+    frameSearch();
   };
 
   window.stopSearchRadar = function() {
@@ -1077,7 +1094,10 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
   const mapKey = `${pickup.lat},${pickup.lng},${drop.lat},${drop.lng}`;
 
   return (
-    <View style={styles.container}>
+    <View
+      style={styles.container}
+      onLayout={() => web.current?.injectJavaScript('window.__fitMap && window.__fitMap(); true;')}
+    >
       <WebView
         ref={web}
         key={mapKey}

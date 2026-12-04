@@ -32,7 +32,7 @@ import {
 import { useSession } from '@/auth/session';
 import { RouteMap, type RouteMapHandle } from '@/components/route-map';
 import { takeBookedRide } from '@/location/booked-ride';
-import { withTestDriver } from '@/location/test-drivers';
+import { testDriverStart, withTestDriver } from '@/location/test-drivers';
 import { color } from '@/theme/brand';
 
 /** Mana Prayanam palette (same as the mockups). */
@@ -106,7 +106,11 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
 
   // What the screen shows: the server's ride, plus a test driver accepting it after 14 s
   // while real drivers aren't on the app yet (see location/test-drivers.ts).
-  const details = withTestDriver(serverDetails, now);
+  const [testArrivedAt, setTestArrivedAt] = useState<number | null>(null);
+  /** Live minutes for the assigned vehicle to reach the pickup (from the map's drive). */
+  const [approachMins, setApproachMins] = useState<number | null>(null);
+  const approachStartedFor = useRef(0);
+  const details = withTestDriver(serverDetails, now, testArrivedAt);
   const stage = stageOf(details);
   const live = stage === 'searching' || stage === 'assigned' || stage === 'arrived' || stage === 'trip' || stage === 'loading';
 
@@ -168,9 +172,22 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
     if (stage === 'searching') mapRef.current?.startSearchRadar();
     else {
       mapRef.current?.stopSearchRadar();
-      if (stage === 'assigned' || stage === 'arrived') mapRef.current?.goToPickup();
+      if (stage === 'assigned' && details?.simulated && pickupCoords) {
+        // Show the assigned vehicle driving from where it is to the pickup (once per map load).
+        if (approachStartedFor.current !== mapReady) {
+          approachStartedFor.current = mapReady;
+          const start = testDriverStart(details.ride.id, pickupCoords);
+          const kind = details.ride.vehicleType === 'bike' ? 'bike' : 'auto';
+          mapRef.current?.showApproachingDriver(start.point, start.etaMin, start.km, kind);
+          setTimeout(() => mapRef.current?.frameApproachingDriver(), 300);
+          setTimeout(() => mapRef.current?.frameApproachingDriver(), 900);
+        }
+      } else if (stage === 'assigned' || stage === 'arrived') {
+        mapRef.current?.goToPickup();
+      }
       if (stage === 'trip') mapRef.current?.fitRoute();
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapReady, stage]);
 
   const act = useCallback(async (run: (token: string) => Promise<RideDetails | unknown>) => {
@@ -280,6 +297,11 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
             dropLabel={ride.destination}
             bottomPadRatio={0.6}
             onReady={() => setMapReady((n) => n + 1)}
+            onApproachEta={(mins) => {
+              setApproachMins(mins);
+              // The test driver's vehicle reached the pickup on the map: show "Your auto is here".
+              if (mins === 0 && details.simulated) setTestArrivedAt((t) => t ?? Date.now());
+            }}
           />
         ) : (
           <View style={styles.mapFallback} />
@@ -347,8 +369,12 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
             <>
               <View style={styles.rowBetween}>
                 <View style={styles.flex}>
-                  <Text style={styles.eyebrow}>Driver assigned</Text>
-                  <Text style={styles.h1} accessibilityRole="header" numberOfLines={2}>{firstName(driver.name)} is on the way</Text>
+                  <Text style={styles.eyebrow}>Driver assigned · {firstName(driver.name)} is on the way</Text>
+                  <Text style={styles.h1} accessibilityRole="header" numberOfLines={2}>
+                    {approachMins != null && approachMins > 0
+                      ? `Arriving in ${approachMins} min${approachMins === 1 ? '' : 's'}`
+                      : `${firstName(driver.name)} is on the way`}
+                  </Text>
                 </View>
                 {ride.acceptedAt ? <Text style={styles.chip}>Accepted {clock(ride.acceptedAt)}</Text> : null}
               </View>

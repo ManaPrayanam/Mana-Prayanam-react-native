@@ -34,6 +34,23 @@ const BIKE_DRIVERS: TestDriver[] = [
     vehicle: { registration: 'AP16BM1267', make: 'Suzuki', model: 'Access 125' } },
 ];
 
+/** Where the test driver's vehicle starts, ~1.4 km from the pickup (same spot for the same ride). */
+export function testDriverStart(rideId: string, pickup: { lat: number; lng: number }) {
+  let h = 7;
+  for (let i = 0; i < rideId.length; i++) h = (h * 33 + rideId.charCodeAt(i)) >>> 0;
+  const bearing = ((h % 360) * Math.PI) / 180;
+  const km = 1.4;
+  const cosLat = Math.max(Math.cos((pickup.lat * Math.PI) / 180), 0.2);
+  return {
+    point: {
+      lat: pickup.lat + (km / 111.32) * Math.cos(bearing),
+      lng: pickup.lng + (km / (111.32 * cosLat)) * Math.sin(bearing),
+    },
+    km,
+    etaMin: 6,
+  };
+}
+
 /** Same ride → same driver every time (so it doesn't change on each refresh). */
 function pick(rideId: string, list: TestDriver[]) {
   let h = 0;
@@ -46,15 +63,26 @@ function pick(rideId: string, list: TestDriver[]) {
  * test time has passed, a test driver is shown as accepted. Real server data always wins:
  * once a real driver accepts (or the ride is cancelled), this changes nothing.
  */
-export function withTestDriver(details: RideDetails | null, now: number): RideDetails | null {
+export function withTestDriver(
+  details: RideDetails | null,
+  now: number,
+  /** When the test driver's vehicle reached the pickup on the map (switches to "arrived"). */
+  arrivedAt?: number | null,
+): RideDetails | null {
   if (!TEST_DRIVERS_ON || !details || details.ride.status !== 'requested') return details;
   const bookedAt = new Date(details.ride.createdAt).getTime();
   if (!Number.isFinite(bookedAt) || now - bookedAt < TEST_ACCEPT_AFTER_MS) return details;
   const test = pick(details.ride.id, details.ride.vehicleType === 'bike' ? BIKE_DRIVERS : AUTO_DRIVERS);
   return {
     ...details,
-    ride: { ...details.ride, status: 'accepted', acceptedAt: new Date(bookedAt + TEST_ACCEPT_AFTER_MS).toISOString() },
+    ride: {
+      ...details.ride,
+      status: 'accepted',
+      acceptedAt: new Date(bookedAt + TEST_ACCEPT_AFTER_MS).toISOString(),
+      arrivedAt: arrivedAt ? new Date(arrivedAt).toISOString() : null,
+    },
     driver: test.driver,
     vehicle: test.vehicle,
+    simulated: true,
   };
 }

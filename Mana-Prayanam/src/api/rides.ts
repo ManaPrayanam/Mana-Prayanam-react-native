@@ -366,6 +366,8 @@ export type RideDetails = {
   } | null;
   vehicle: { registration: string; make: string; model: string } | null;
   rating: { stars: number; tipInr: number } | null;
+  /** True when a test driver (not a real one) is shown — see location/test-drivers.ts. */
+  simulated?: boolean;
 };
 
 export const getRideDetails = (token: string, id: string) =>

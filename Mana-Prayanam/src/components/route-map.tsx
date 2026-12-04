@@ -85,6 +85,7 @@ function makeHtml(
 
   return `<!doctype html>
 <html><head>
+<meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
 <link rel="stylesheet" href="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.css">
 <script src="https://unpkg.com/maplibre-gl@5.6.2/dist/maplibre-gl.js"></script>
@@ -113,6 +114,8 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
   -webkit-tap-highlight-color:transparent;
 }
 .tag span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:120px}
+.no-edit .tag .edit{display:none}
+.no-edit .tag{cursor:default;padding-right:12px}
 .tag .edit{
   width:18px;height:18px;border-radius:9px;background:#F3F4F6;
   display:flex;align-items:center;justify-content:center;flex-shrink:0;
@@ -508,11 +511,11 @@ try {
 
   window.startSearchRadar = function() {
     // Nearby vehicles stay on the map while searching (the ride screen adds them after 10 s).
-    // Hide trip route + drop pin so only pickup + radar rings show (no extra green pins)
+    // Hide trip route + drop pin; keep the pickup dot and its label so the rider sees where.
     setTripRouteVisible(false);
     if (dropPinMarker) dropPinMarker.getElement().style.display = 'none';
     if (dropTagMarker) dropTagMarker.getElement().style.display = 'none';
-    if (pickupTagMarker) pickupTagMarker.getElement().style.display = 'none';
+    if (pickupTagMarker) pickupTagMarker.getElement().style.display = '';
     if (radarMarker) return;
     const el = document.createElement('div');
     el.className = 'radar-wrap';
@@ -1115,6 +1118,10 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
             if (message.type === 'ready') {
               setFailed(false);
               mapReady.current = true;
+              // Read-only screens (live ride): show labels without the edit pencil.
+              if (!onEditPickup && !onEditDrop) {
+                web.current?.injectJavaScript("document.body.classList.add('no-edit'); true;");
+              }
               readyCb.current?.();
               // Fleet may have been updated while the map was still loading.
               if (nearby !== firstNearby.current) {

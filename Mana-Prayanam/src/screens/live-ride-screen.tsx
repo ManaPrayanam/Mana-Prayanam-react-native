@@ -271,8 +271,8 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
             route={route!.coordinates}
             nearby={searching && fleetRevealed ? fleet : NO_FLEET}
             vehicle={kind}
-            pickupLabel=""
-            dropLabel=""
+            pickupLabel={ride.pickup}
+            dropLabel={ride.destination}
             bottomPadRatio={0.6}
             onReady={() => setMapReady(true)}
           />

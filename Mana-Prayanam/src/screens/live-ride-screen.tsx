@@ -32,6 +32,7 @@ import {
 import { useSession } from '@/auth/session';
 import { RouteMap, type RouteMapHandle } from '@/components/route-map';
 import { takeBookedRide } from '@/location/booked-ride';
+import { withTestDriver } from '@/location/test-drivers';
 import { color } from '@/theme/brand';
 
 /** Mana Prayanam palette (same as the mockups). */
@@ -92,7 +93,7 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
   const { authenticated } = useSession();
   const mapRef = useRef<RouteMapHandle>(null);
   // Just booked on this phone? Start from the booking response, then keep it fresh by polling.
-  const [details, setDetails] = useState<RideDetails | null>(() => takeBookedRide(rideId));
+  const [serverDetails, setDetails] = useState<RideDetails | null>(() => takeBookedRide(rideId));
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(() => Date.now());
@@ -103,6 +104,9 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
   const [fleet, setFleet] = useState<NearbyVehicle[]>(NO_FLEET);
   const [fleetRevealed, setFleetRevealed] = useState(false);
 
+  // What the screen shows: the server's ride, plus a test driver accepting it after 14 s
+  // while real drivers aren't on the app yet (see location/test-drivers.ts).
+  const details = withTestDriver(serverDetails, now);
   const stage = stageOf(details);
   const live = stage === 'searching' || stage === 'assigned' || stage === 'arrived' || stage === 'trip' || stage === 'loading';
 

@@ -20,8 +20,9 @@ import { color, spacing } from '@/theme/brand';
 
 export function PickOnMapScreen() {
   const insets = useSafeAreaInsets();
-  const params = useLocalSearchParams<{ mode?: string }>();
+  const params = useLocalSearchParams<{ mode?: string; from?: string }>();
   const editingPickup = params.mode === 'pickup';
+  const fromHome = params.from === 'home';
   const mapRef = useRef<LocationMapHandle>(null);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -151,8 +152,11 @@ export function PickOnMapScreen() {
       setRideDraft({
         pickupLabel: label,
         pickup: center,
+        pickupPinned: true,
       });
-      router.replace('/ride-quote');
+      // Opened from the home pickup card: go back there with the new pickup.
+      if (fromHome && router.canGoBack()) router.back();
+      else router.replace('/ride-quote');
       return;
     }
 

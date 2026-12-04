@@ -1,9 +1,9 @@
+import { MyLocationIcon } from '@/components/my-location-icon';
 import { Ionicons } from '@expo/vector-icons';
 import * as Location from 'expo-location';
-import { router, useFocusEffect, useIsFocused } from 'expo-router';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { router, useFocusEffect } from 'expo-router';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Dimensions,
   Image,
   type NativeScrollEvent,
   type NativeSyntheticEvent,
@@ -11,66 +11,50 @@ import {
   ScrollView,
   StyleSheet,
   Text,
+  useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { useAnimatedStyle, useSharedValue } from 'react-native-reanimated';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { reverseGeocode, type MapCoords } from '@/api/geocode';
-import { LocationMap, type LocationMapHandle } from '@/components/location-map';
-import { MapBottomSheet } from '@/components/map-bottom-sheet';
+import { useSession } from '@/auth/session';
 import {
   clearRideDraft,
   getRideDestination,
+  getRideDraft,
   setRideDestination,
   setRideDraft,
   subscribeRideDestination,
   type RideVehicle,
 } from '@/location/ride-draft';
-import { color, radius, spacing } from '@/theme/brand';
+import { loadRecentDrops, SAMPLE_DROPS, saveRecentDrop, type RecentDrop } from '@/location/recent-drops';
 import { peekLocation, warmLocation } from '@/location/warm-location';
+import { color } from '@/theme/brand';
 import { log } from '@/utils/log';
 
 const MOVE_THRESHOLD_M = 25;
-const SCREEN_W = Dimensions.get('window').width;
-const SCREEN_H = Dimensions.get('window').height;
-const SHEET_MID_H = Math.round(SCREEN_H * 0.68);
-const FAB_GAP = 22;
-const PROMO_W = SCREEN_W - spacing.md * 2;
-/** Snap cover ratios: bottom pad + focus Y (mid of visible map) */
-const SHEET_COVER = [
-  { pad: 0.48, focus: 0.24 },
-  { pad: 0.68, focus: 0.16 },
-  { pad: 0.9, focus: 0.05 },
-] as const;
-/** 16:9 so banner text isn’t cropped by cover */
-const PROMO_H = Math.round(PROMO_W * (9 / 16));
-const PROMO_AUTO_MS = 3500;
+/** Content never gets wider than this — keeps tablets / foldables readable. */
+const MAX_CONTENT_W = 560;
+const PROMO_AUTO_MS = 4000;
+
+/** Home palette (matches the Mana Prayanam mockup). */
+const ui = {
+  ink: '#16241B',
+  muted: '#5E6B62',
+  line: '#E5E2D6',
+  canvas: '#F7F8F5',
+  surface: '#FFFFFF',
+  green: '#12803D', // CTA / text green — passes contrast with white
+  greenBright: color.brand, // #159447 dots and accents
+  greenTint: color.tint, // #E8F6EE
+  gold: color.amber, // #D99A16
+  goldTint: color.amberTint, // #FFF6E0
+  goldInk: '#6B4600',
+};
 
 const PROMOS = [
-  {
-    source: require('@/assets/images/promo-bike-clear.jpg'),
-    label: 'Mana Prayanam bike deal. Short trips flat fare. Ride now.',
-  },
-  {
-    source: require('@/assets/images/promo-auto-evening.jpg'),
-    label: 'Mana Prayanam evening auto. Extra room for family trips. Book auto.',
-  },
-  {
-    source: require('@/assets/images/promo-weekend-rides.jpg'),
-    label: 'Mana Prayanam weekend rides. Rain or shine. Book now.',
-  },
-] as const;
-
-const PAST_RIDES = [
-  {
-    id: 'past-1',
-    title: 'Indiranagar 100 Feet Rd',
-    address: '100 Feet Road, HAL 2nd Stage, Indiranagar, Bengaluru',
-  },
-  {
-    id: 'past-2',
-    title: 'HSR Layout Sector 2',
-    address: '27th Main Rd, Sector 2, HSR Layout, Bengaluru',
-  },
+  { id: 'bike', tag: 'BIKE DEAL', title: 'Short trips, flat fare', body: 'Ride now and skip the traffic.', vehicle: 'bike' },
+  { id: 'auto', tag: 'EVENING AUTO', title: 'Extra room for family', body: 'Book an auto for the evening trip.', vehicle: 'auto' },
+  { id: 'weekend', tag: 'WEEKEND', title: 'Rain or shine', body: 'Weekend rides, booked in seconds.', vehicle: 'bike' },
 ] as const;
 
 function distanceMeters(a: MapCoords, b: MapCoords) {
@@ -86,62 +70,91 @@ function distanceMeters(a: MapCoords, b: MapCoords) {
   return 2 * R * Math.asin(Math.sqrt(h));
 }
 
+function greeting(now = new Date()) {
+  const h = now.getHours();
+  if (h < 12) return 'Good morning';
+  if (h < 17) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function initials(name?: string | null) {
+  const parts = (name ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!parts.length) return '';
+  return (parts[0][0] + (parts.length > 1 ? parts[parts.length - 1][0] : '')).toUpperCase();
+}
+
+/**
+ * Layout numbers derived from the real window size, so the screen fits
+ * small phones (320 pt), regular phones, big phones and tablets alike.
+ */
+function useHomeLayout() {
+  const { width, fontScale } = useWindowDimensions();
+  return useMemo(() => {
+    const gutter = width < 360 ? 14 : 20;
+    const contentW = Math.min(width, MAX_CONTENT_W) - gutter * 2;
+    // 1.0 at a 390 pt wide phone, clamped so text never gets tiny or huge.
+    const scale = Math.max(0.86, Math.min(contentW / 350, 1.12));
+    const fs = (size: number) => Math.round(size * scale);
+    const serviceGap = 12;
+    const serviceW = (contentW - serviceGap) / 2;
+    // Tall enough that the vehicle image sits below the name + meta text.
+    const serviceH = Math.round(Math.max(132, Math.min(serviceW * 0.86, 172)) * Math.max(1, Math.min(fontScale, 1.3)));
+    // Leave the banner taller when the user has large accessibility text.
+    const promoH = Math.round(Math.max(108, Math.min(contentW * 0.33, 150)) * Math.max(1, Math.min(fontScale, 1.3)));
+    return { width, gutter, contentW, fs, serviceGap, serviceH, promoH };
+  }, [width, fontScale]);
+}
+
 export function RequestScreen() {
-  const focused = useIsFocused();
-  const mapRef = useRef<LocationMapHandle>(null);
+  const insets = useSafeAreaInsets();
+  const layout = useHomeLayout();
+  const { session } = useSession();
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const addressRequest = useRef(0);
-  const followGps = useRef(true);
   const lastGps = useRef<MapCoords | null>(null);
-  const applyingGpsMove = useRef(false);
-  const editingDestination = useRef(false);
 
-  const [gpsOrigin, setGpsOrigin] = useState<MapCoords | null>(() => peekLocation());
   const [locating, setLocating] = useState(true);
   const [pickup, setPickup] = useState('');
   const [destination, setDestination] = useState(() => getRideDestination());
-  /** No default — user must tap Auto or Bike. */
+  /** Pickup the rider picked on the map; empty = follow GPS. */
+  const [pinnedPickup, setPinnedPickup] = useState(() => {
+    const d = getRideDraft();
+    return d.pickupPinned ? d.pickupLabel : '';
+  });
   const [service, setService] = useState<RideVehicle | null>(null);
   const [geocoding, setGeocoding] = useState(false);
   const [locationHint, setLocationHint] = useState('');
-  const [sheetExpanded, setSheetExpanded] = useState(false);
   const [promoIndex, setPromoIndex] = useState(0);
   const promoScrollRef = useRef<{ scrollTo: (o: { x: number; animated?: boolean }) => void } | null>(null);
   const promoIndexRef = useRef(0);
-  // Same coordinate space as MapBottomSheet host (LOCKED_H = window height).
-  // Do NOT use onLayout page height — tab bar / APK inset makes that shorter and
-  // parks the locate FAB inside the sheet.
-  const sheetPosition = useSharedValue(SCREEN_H - SHEET_MID_H);
+  const promoStep = layout.contentW + 12;
 
-  const fabStyle = useAnimatedStyle(() => {
-    const sheetVisibleH = SCREEN_H - sheetPosition.value;
-    const bottom = sheetVisibleH + FAB_GAP;
-    return { bottom: bottom > FAB_GAP ? bottom : FAB_GAP };
-  });
-
-  const syncMapCover = useCallback((_index?: number) => {
-    // Keep map focus on the fixed pin (mid snap). Avoid jumping camera on every snap.
-    const cover = SHEET_COVER[1];
-    mapRef.current?.setSheetCover(cover.pad, cover.focus);
+  const syncFromDraft = useCallback(() => {
+    const d = getRideDraft();
+    setDestination(d.dropLabel);
+    setPinnedPickup(d.pickupPinned ? d.pickupLabel : '');
   }, []);
 
-  useEffect(() => {
-    return subscribeRideDestination(() => {
-      setDestination(getRideDestination());
-      editingDestination.current = false;
-    });
-  }, []);
+  useEffect(() => subscribeRideDestination(syncFromDraft), [syncFromDraft]);
+
+  /** Rider's own recent drops (saved with coordinates); popular places until they have some. */
+  const [recents, setRecents] = useState<RecentDrop[]>([]);
+  useFocusEffect(
+    useCallback(() => {
+      let alive = true;
+      void loadRecentDrops().then((rows) => { if (alive) setRecents([...rows]); });
+      return () => { alive = false; };
+    }, []),
+  );
+  const hasOwnRecents = recents.length > 0;
+  const recentList = (hasOwnRecents ? recents : SAMPLE_DROPS).slice(0, 3);
 
   useFocusEffect(
     useCallback(() => {
-      setDestination(getRideDestination());
-      editingDestination.current = false;
+      syncFromDraft();
       // Never pre-select Auto/Bike — user picks each time.
       setService(null);
-      // Sheet remounts at mid snap — keep My location visible.
-      setSheetExpanded(false);
-      sheetPosition.value = SCREEN_H - SHEET_MID_H;
-    }, [sheetPosition]),
+    }, [syncFromDraft]),
   );
 
   useEffect(() => {
@@ -149,17 +162,22 @@ export function RequestScreen() {
       const next = (promoIndexRef.current + 1) % PROMOS.length;
       promoIndexRef.current = next;
       setPromoIndex(next);
-      promoScrollRef.current?.scrollTo({ x: next * PROMO_W, animated: true });
+      promoScrollRef.current?.scrollTo({ x: next * promoStep, animated: true });
     }, PROMO_AUTO_MS);
     return () => clearInterval(tick);
-  }, []);
+  }, [promoStep]);
+
+  // Screen size changed (rotation, foldable, split view): re-align the banner.
+  useEffect(() => {
+    promoScrollRef.current?.scrollTo({ x: promoIndexRef.current * promoStep, animated: false });
+  }, [promoStep]);
 
   const onPromoScrollEnd = useCallback((e: NativeSyntheticEvent<NativeScrollEvent>) => {
-    const next = Math.round(e.nativeEvent.contentOffset.x / PROMO_W);
+    const next = Math.round(e.nativeEvent.contentOffset.x / promoStep);
     const clamped = Math.max(0, Math.min(PROMOS.length - 1, next));
     promoIndexRef.current = clamped;
     setPromoIndex(clamped);
-  }, []);
+  }, [promoStep]);
 
   const lookupAddress = useCallback((next: MapCoords) => {
     if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
@@ -181,64 +199,22 @@ export function RequestScreen() {
     }, 500);
   }, []);
 
-  const mapMounted = useRef(false);
-
-  const applyGps = useCallback((next: MapCoords, recenter: boolean) => {
+  const applyGps = useCallback((next: MapCoords) => {
     lastGps.current = next;
-    // Keep map `initial` stable — only seed once so LocationMap does not remount/loop
-    setGpsOrigin((prev) => {
-      if (prev && distanceMeters(prev, next) < 1) return prev;
-      // After first paint, prefer goTo over changing the prop
-      if (mapMounted.current) return prev;
-      return next;
-    });
     setLocating(false);
     setLocationHint('');
-    if (mapMounted.current && recenter && followGps.current && !editingDestination.current) {
-      applyingGpsMove.current = true;
-      mapRef.current?.goTo(next, 16);
-      setTimeout(() => { applyingGpsMove.current = false; }, 500);
-    }
     lookupAddress(next);
   }, [lookupAddress]);
 
-  const onCenterChange = useCallback((next: MapCoords) => {
-    if (applyingGpsMove.current) return;
-    lookupAddress(next);
-    const gps = lastGps.current;
-    if (gps && distanceMeters(gps, next) > MOVE_THRESHOLD_M) {
-      followGps.current = false;
-    }
-  }, [lookupAddress]);
+  const editPickup = useCallback(() => {
+    router.push({ pathname: '/pick-on-map', params: { mode: 'pickup', from: 'home' } });
+  }, []);
 
-  const onMapReady = useCallback(() => {
-    log('Map', 'map ready');
-    mapMounted.current = true;
-    syncMapCover(1);
-    const target = lastGps.current ?? peekLocation();
-    if (target) {
-      applyingGpsMove.current = true;
-      mapRef.current?.goTo(target, 16);
-      setTimeout(() => { applyingGpsMove.current = false; }, 500);
-    }
-  }, [syncMapCover]);
-
-  const goMyLocation = useCallback(async () => {
-    log('Map', 'My location pressed', { hasCached: Boolean(lastGps.current) });
-    followGps.current = true;
+  const refreshLocation = useCallback(async () => {
+    log('Home', 'refresh location pressed');
+    // Go back to following GPS for pickup.
+    setRideDraft({ pickupPinned: false, pickupLabel: '', pickup: null });
     setLocationHint('');
-
-    if (lastGps.current) {
-      applyingGpsMove.current = true;
-      mapRef.current?.goTo(lastGps.current, 16);
-      setTimeout(() => {
-        applyingGpsMove.current = false;
-      }, 80);
-      lookupAddress(lastGps.current);
-      setLocating(false);
-      return;
-    }
-
     setLocating(true);
     try {
       const { status } = await Location.getForegroundPermissionsAsync();
@@ -249,47 +225,49 @@ export function RequestScreen() {
         setLocationHint('Location permission is required.');
         return;
       }
-
-      const cached = await Location.getLastKnownPositionAsync({
-        maxAge: 120_000,
-        requiredAccuracy: 500,
-      });
-      if (cached) {
-        applyGps(
-          { lat: cached.coords.latitude, lng: cached.coords.longitude },
-          true,
-        );
-        return;
-      }
-
-      const pos = await Location.getCurrentPositionAsync({
-        accuracy: Location.Accuracy.Lowest,
-      });
-      applyGps(
-        { lat: pos.coords.latitude, lng: pos.coords.longitude },
-        true,
-      );
+      const pos = await Location.getCurrentPositionAsync({ accuracy: Location.Accuracy.Balanced });
+      applyGps({ lat: pos.coords.latitude, lng: pos.coords.longitude });
     } catch {
       setLocationHint('Could not read your current location.');
     } finally {
       setLocating(false);
     }
-  }, [applyGps, lookupAddress]);
+  }, [applyGps]);
 
-  const openDropLocation = useCallback((vehicle?: RideVehicle) => {
+  const openDropLocation = useCallback((vehicle?: RideVehicle, dropLabel?: string) => {
     if (vehicle) {
       setService(vehicle);
       setRideDraft({ vehicle });
     }
-    editingDestination.current = true;
+    const drop = dropLabel ?? destination;
+    if (dropLabel) {
+      setRideDestination(dropLabel);
+      setDestination(dropLabel);
+    }
     router.push({
       pathname: '/destination',
-      params: {
-        pickup: pickup || 'Current location',
-        destination,
-      },
+      params: { pickup: pinnedPickup || pickup || 'Current location', destination: drop },
     });
-  }, [pickup, destination]);
+  }, [pinnedPickup, pickup, destination]);
+
+  /** One tap on a saved place: straight to fares (its coordinates are known, no lookup). */
+  const goToSaved = useCallback((drop: RecentDrop) => {
+    const draft = getRideDraft();
+    const pickupCoords = (draft.pickupPinned ? draft.pickup : null) ?? lastGps.current ?? peekLocation();
+    if (!pickupCoords) {
+      // No GPS yet: fall back to the drop screen, which can still book with the map.
+      openDropLocation(undefined, drop.title);
+      return;
+    }
+    setRideDraft({
+      pickupLabel: pinnedPickup || pickup || 'Current location',
+      pickup: pickupCoords,
+      dropLabel: drop.title,
+      drop: drop.coords,
+    });
+    void saveRecentDrop(drop);
+    router.push('/ride-quote');
+  }, [openDropLocation, pinnedPickup, pickup]);
 
   useEffect(() => {
     let subscription: Location.LocationSubscription | null = null;
@@ -298,7 +276,7 @@ export function RequestScreen() {
     (async () => {
       try {
         const known = peekLocation();
-        if (known) applyGps(known, true);
+        if (known) applyGps(known);
 
         const warmed = await warmLocation();
         if (cancelled) return;
@@ -307,28 +285,20 @@ export function RequestScreen() {
           setLocationHint('Location permission is required.');
           return;
         }
-        log('Map', 'boot GPS');
-        applyGps(warmed, true);
+        log('Home', 'boot GPS');
+        applyGps(warmed);
 
         const { status } = await Location.getForegroundPermissionsAsync();
         if (cancelled || status !== 'granted') return;
 
-        // 3) Keep watching for updates
         subscription = await Location.watchPositionAsync(
-          {
-            accuracy: Location.Accuracy.Balanced,
-            distanceInterval: MOVE_THRESHOLD_M,
-            timeInterval: 4000,
-          },
+          { accuracy: Location.Accuracy.Balanced, distanceInterval: MOVE_THRESHOLD_M, timeInterval: 4000 },
           (update) => {
             if (cancelled) return;
-            const next = {
-              lat: update.coords.latitude,
-              lng: update.coords.longitude,
-            };
+            const next = { lat: update.coords.latitude, lng: update.coords.longitude };
             const prev = lastGps.current;
             if (prev && distanceMeters(prev, next) < MOVE_THRESHOLD_M) return;
-            applyGps(next, followGps.current);
+            applyGps(next);
           },
         );
       } catch {
@@ -347,492 +317,376 @@ export function RequestScreen() {
     };
   }, [applyGps]);
 
+  const { fs, gutter, contentW, serviceGap, serviceH, promoH } = layout;
+  const pickupText = pinnedPickup
+    || (geocoding && !pickup
+      ? 'Finding address…'
+      : pickup || (locating ? 'Getting your location…' : 'Tap to set pickup on the map'));
+  const userInitials = initials(session?.user.name);
+  const serviceImg = Math.round(serviceH * 0.56);
+
   return (
-    <View style={styles.page}>
-      <View style={styles.mapLayer} pointerEvents="auto">
-        {gpsOrigin ? (
-          <LocationMap
-            ref={mapRef}
-            initial={gpsOrigin}
-            onCenterChange={onCenterChange}
-            onReady={onMapReady}
+    <ScrollView
+      style={styles.page}
+      contentContainerStyle={[
+        styles.scroll,
+        { paddingTop: insets.top + 12, paddingHorizontal: gutter },
+      ]}
+      showsVerticalScrollIndicator={false}
+    >
+      <View style={[styles.column, { width: contentW }]}>
+        {/* Header */}
+        <View style={styles.header}>
+          <Image
+            source={require('@/assets/images/mana-logo.png')}
+            resizeMode="contain"
+            style={styles.logo}
+            accessibilityLabel="Mana Prayanam"
           />
-        ) : (
-          <View style={styles.mapPlaceholder}>
-            <Text style={styles.placeholderText} accessibilityLiveRegion="polite">
-              {locating ? 'Finding your location…' : locationHint || 'Tap My location to load the map.'}
+          <View style={styles.headerCopy}>
+            <Text style={[styles.greet, { fontSize: fs(13) }]}>{greeting()}</Text>
+            <Text style={[styles.headline, { fontSize: fs(19) }]} numberOfLines={1} accessibilityRole="header">
+              Where are you going?
             </Text>
           </View>
-        )}
-
-        <View
-          pointerEvents="none"
-          style={styles.pickupPinWrap}
-          accessible
-          accessibilityLabel="Pickup pin"
-        >
-          <View style={styles.pickupPin}>
-            <View style={styles.pickupPinHead}>
-              <View style={styles.pickupPinDot} />
-            </View>
-            <View style={styles.pickupPinPoint} />
-          </View>
-          <View style={styles.pickupPinShadow} />
-        </View>
-      </View>
-
-      {!sheetExpanded ? (
-        <Animated.View style={[styles.fabWrap, fabStyle]} pointerEvents="box-none">
           <Pressable
             accessibilityRole="button"
-            accessibilityLabel="My location"
-            onPress={() => { void goMyLocation(); }}
-            style={({ pressed }) => [styles.fab, pressed && styles.dim]}
+            accessibilityLabel="Open profile"
+            onPress={() => router.push('/profile')}
+            style={({ pressed }) => [styles.avatar, pressed && styles.dim]}
           >
-            <Ionicons name="locate" size={22} color={color.brand} />
+            {userInitials ? (
+              <Text style={styles.avatarText}>{userInitials}</Text>
+            ) : (
+              <Ionicons name="person-outline" size={20} color={ui.ink} />
+            )}
           </Pressable>
-        </Animated.View>
-      ) : null}
+        </View>
 
-      {focused ? (
-      <MapBottomSheet
-        contentContainerStyle={styles.sheetContent}
-        onExpandedChange={setSheetExpanded}
-        animatedPosition={sheetPosition}
-      >
-        <View style={styles.pastRides}>
-          {PAST_RIDES.map((ride, index) => (
-            <View
-              key={ride.id}
-              style={[styles.pastRideRow, index < PAST_RIDES.length - 1 && styles.pastRideDivider]}
+        {/* Pickup + Where to */}
+        <View style={styles.tripCard}>
+          <View style={styles.pickupRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={`Pickup: ${pickupText}. Edit pickup`}
+              onPress={editPickup}
+              style={({ pressed }) => [styles.pickupTap, pressed && styles.dim]}
             >
-              <Ionicons name="time-outline" size={22} color="#6B7280" style={styles.pastRideIcon} />
-              <View style={styles.pastRideCopy}>
-                <Text style={styles.pastRideTitle} numberOfLines={1}>{ride.title}</Text>
-                <Text style={styles.pastRideAddress} numberOfLines={1}>{ride.address}</Text>
+              <View style={styles.pickupDot} />
+              <View style={styles.flexCopy}>
+                <Text style={[styles.label, { fontSize: fs(12) }]}>
+                  {pinnedPickup ? 'Pickup · on map' : 'Pickup · current location'}
+                </Text>
+                <Text style={[styles.pickupAddress, { fontSize: fs(15) }]} numberOfLines={1}>
+                  {pickupText}
+                </Text>
               </View>
+              <Text style={[styles.editText, { fontSize: fs(13) }]}>Edit</Text>
+            </Pressable>
+            {!!pinnedPickup && <Pressable
+              accessibilityRole="button"
+              accessibilityLabel="Use my current location for pickup"
+              hitSlop={6}
+              onPress={() => { void refreshLocation(); }}
+              style={({ pressed }) => [styles.locateBtn, pinnedPickup ? styles.locateBtnOn : null, pressed && styles.dim]}
+            >
+              <MyLocationIcon />
+            </Pressable>}
+          </View>
+          {!!locationHint && <Text style={[styles.hint, { fontSize: fs(13) }]}>{locationHint}</Text>}
+
+          <View style={styles.whereRow}>
+            <Pressable
+              accessibilityRole="button"
+              accessibilityLabel={destination ? `Destination ${destination}` : 'Where to?'}
+              onPress={() => openDropLocation()}
+              style={({ pressed }) => [styles.whereBtn, pressed && styles.dim]}
+            >
+              <Ionicons name="search" size={22} color={ui.green} />
+              <Text
+                style={[styles.whereText, { fontSize: fs(17) }, !!destination && styles.whereTextFilled]}
+                numberOfLines={1}
+              >
+                {destination || 'Where to?'}
+              </Text>
+              {!destination ? (
+                <View style={styles.nowChip}>
+                  <Ionicons name="time-outline" size={14} color={ui.ink} />
+                  <Text style={styles.nowText}>Now</Text>
+                </View>
+              ) : null}
+            </Pressable>
+            {/* Sibling, not nested: a button inside a button breaks on web. */}
+            {destination ? (
               <Pressable
                 accessibilityRole="button"
-                accessibilityLabel={`Reassign ride to ${ride.title}`}
-                hitSlop={10}
+                accessibilityLabel="Clear destination"
+                hitSlop={6}
                 onPress={() => {
-                  editingDestination.current = true;
-                  setRideDestination(ride.title);
-                  setDestination(ride.title);
+                  clearRideDraft();
+                  setDestination('');
                 }}
-                style={({ pressed }) => [styles.reassignBtn, pressed && styles.dim]}
+                style={({ pressed }) => [styles.clearBtn, pressed && styles.dim]}
               >
-                <Ionicons name="refresh" size={22} color="#159447" />
+                <Ionicons name="close-circle" size={22} color="#9AA0A6" />
               </Pressable>
-            </View>
-          ))}
-        </View>
-
-        <View style={styles.pickupRow}>
-          <View style={styles.pickupDot} />
-          <View style={styles.pickupCopy}>
-            <Text style={styles.pickupLabel}>Pickup</Text>
-            <Text style={styles.pickupAddress} numberOfLines={2}>
-              {geocoding && !pickup
-                ? 'Finding address…'
-                : pickup || (locating ? 'Getting your location…' : 'Enable location to set pickup')}
-            </Text>
-            {!!locationHint && <Text style={styles.hint}>{locationHint}</Text>}
+            ) : null}
           </View>
         </View>
 
-        <View style={styles.whereToRow}>
-          <Pressable
-            accessibilityRole="button"
-            accessibilityLabel="Where to?"
-            onPress={() => openDropLocation()}
-            style={({ pressed }) => [styles.whereToBtn, pressed && styles.dim]}
-          >
-            <Ionicons name="search" size={18} color="#6B7280" />
-            <Text
-              style={[styles.whereToText, !destination && styles.whereToPlaceholder]}
-              numberOfLines={1}
-            >
-              {destination || 'Where to?'}
-            </Text>
-          </Pressable>
-          {destination ? (
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Clear destination"
-              hitSlop={8}
-              onPress={() => {
-                editingDestination.current = true;
-                clearRideDraft();
-                setDestination('');
-              }}
-              style={({ pressed }) => [styles.whereToClear, pressed && styles.dim]}
-            >
-              <Ionicons name="close-circle" size={22} color="#9AA0B4" />
-            </Pressable>
-          ) : null}
-        </View>
-
-        <View style={styles.services}>
-          <Text accessibilityRole="header" style={styles.serviceTitle}>Service</Text>
-          <View style={styles.serviceRow}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Auto"
-              accessibilityState={{ selected: service === 'auto' }}
-              onPress={() => openDropLocation('auto')}
-              style={({ pressed }) => [
-                styles.serviceTile,
-                service === 'auto' && styles.serviceTileOn,
-                pressed && styles.dim,
-              ]}
-            >
-              <View style={[styles.serviceIconBox, service === 'auto' && styles.serviceIconBoxOn]}>
-                <Image
-                  source={require('@/assets/images/fleet/auto-3d.png')}
-                  resizeMode="contain"
-                  style={styles.serviceIcon}
-                  accessible={false}
-                />
-              </View>
-              <Text style={[styles.serviceLabel, service === 'auto' && styles.serviceLabelOn]}>
-                Auto
-              </Text>
-            </Pressable>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Bike"
-              accessibilityState={{ selected: service === 'bike' }}
-              onPress={() => openDropLocation('bike')}
-              style={({ pressed }) => [
-                styles.serviceTile,
-                service === 'bike' && styles.serviceTileOn,
-                pressed && styles.dim,
-              ]}
-            >
-              <View style={[styles.serviceIconBox, service === 'bike' && styles.serviceIconBoxOn]}>
-                <Image
-                  source={require('@/assets/images/fleet/bike-3d.png')}
-                  resizeMode="contain"
-                  style={styles.serviceIcon}
-                  accessible={false}
-                />
-              </View>
-              <Text style={[styles.serviceLabel, service === 'bike' && styles.serviceLabelOn]}>
-                Bike
-              </Text>
-            </Pressable>
+        {/* Service */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { fontSize: fs(17) }]} accessibilityRole="header">Service</Text>
+          <View style={[styles.serviceRow, { gap: serviceGap }]}>
+            {([
+              { id: 'bike', name: 'Bike', meta: '1 seat · fastest', bg: ui.greenTint, metaColor: '#3E5246', img: require('@/assets/images/fleet/bike-3d.png') },
+              { id: 'auto', name: 'Auto', meta: '3 seats · comfy', bg: ui.goldTint, metaColor: ui.goldInk, img: require('@/assets/images/fleet/auto-3d.png') },
+            ] as const).map((s) => {
+              const on = service === s.id;
+              return (
+                <Pressable
+                  key={s.id}
+                  accessibilityRole="button"
+                  accessibilityLabel={`${s.name}, ${s.meta}`}
+                  accessibilityState={{ selected: on }}
+                  onPress={() => openDropLocation(s.id)}
+                  style={({ pressed }) => [
+                    styles.serviceCard,
+                    { height: serviceH, backgroundColor: s.bg },
+                    on && styles.serviceCardOn,
+                    pressed && styles.dim,
+                  ]}
+                >
+                  <View style={styles.serviceCopy}>
+                    <Text style={[styles.serviceName, { fontSize: fs(17) }]}>{s.name}</Text>
+                    <Text style={[styles.serviceMeta, { fontSize: fs(12), color: s.metaColor }]}>{s.meta}</Text>
+                  </View>
+                  <Image
+                    source={s.img}
+                    resizeMode="contain"
+                    accessible={false}
+                    style={[styles.serviceImg, { width: serviceImg * 1.1, height: serviceImg }]}
+                  />
+                </Pressable>
+              );
+            })}
           </View>
         </View>
 
+        {/* Offers carousel */}
         <View style={styles.promoWrap}>
           <ScrollView
             ref={promoScrollRef as never}
             horizontal
-            pagingEnabled
             showsHorizontalScrollIndicator={false}
             decelerationRate="fast"
-            snapToInterval={PROMO_W}
+            snapToInterval={promoStep}
             snapToAlignment="start"
             disableIntervalMomentum
             onMomentumScrollEnd={onPromoScrollEnd}
-            style={styles.promoPager}
+            contentContainerStyle={styles.promoTrack}
           >
-            {PROMOS.map((promo) => (
-              <Image
-                key={promo.label}
-                accessible
-                accessibilityLabel={promo.label}
-                source={promo.source}
-                resizeMode="cover"
-                style={styles.promoBanner}
-              />
+            {PROMOS.map((p) => (
+              <Pressable
+                key={p.id}
+                accessibilityRole="button"
+                accessibilityLabel={`${p.title}. ${p.body}`}
+                onPress={() => openDropLocation(p.vehicle)}
+                style={({ pressed }) => [styles.promo, { width: contentW, minHeight: promoH }, pressed && styles.dim]}
+              >
+                <View style={styles.promoBlobBig} />
+                <View style={styles.promoBlobGold} />
+                <View style={styles.promoTag}>
+                  <Text style={styles.promoTagText}>{p.tag}</Text>
+                </View>
+                <Text style={[styles.promoTitle, { fontSize: fs(19) }]}>{p.title}</Text>
+                <Text style={[styles.promoBody, { fontSize: fs(13) }]}>{p.body}</Text>
+              </Pressable>
             ))}
           </ScrollView>
-          <View style={styles.promoDots} accessibilityElementsHidden>
-            {PROMOS.map((promo, i) => (
-              <View
-                key={promo.label}
-                style={[styles.promoDot, i === promoIndex && styles.promoDotActive]}
-              />
+          <View style={styles.promoDots} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+            {PROMOS.map((p, i) => (
+              <View key={p.id} style={[styles.promoDot, i === promoIndex && styles.promoDotOn]} />
             ))}
           </View>
         </View>
-      </MapBottomSheet>
-      ) : (
-        <View style={styles.sheetFreeze} pointerEvents="none" />
-      )}
-    </View>
+
+        {/* Previously used */}
+        <View style={styles.section}>
+          <Text style={[styles.sectionTitle, { fontSize: fs(17) }]} accessibilityRole="header">
+            {hasOwnRecents ? 'Previously used' : 'Popular places'}
+          </Text>
+          <View>
+            {recentList.map((ride, index) => (
+              <Pressable
+                key={`${ride.title}-${index}`}
+                accessibilityRole="button"
+                accessibilityLabel={`Go to ${ride.title}`}
+                onPress={() => goToSaved(ride)}
+                style={({ pressed }) => [
+                  styles.pastRow,
+                  index < recentList.length - 1 && styles.pastDivider,
+                  pressed && styles.dim,
+                ]}
+              >
+                <View style={styles.pastIcon}>
+                  <Ionicons name="time-outline" size={18} color={ui.ink} />
+                </View>
+                <View style={styles.flexCopy}>
+                  <Text style={[styles.pastTitle, { fontSize: fs(15) }]} numberOfLines={1}>{ride.title}</Text>
+                  <Text style={[styles.pastAddress, { fontSize: fs(13) }]} numberOfLines={1}>{ride.address}</Text>
+                </View>
+                <Ionicons name="chevron-forward" size={18} color={ui.muted} />
+              </Pressable>
+            ))}
+          </View>
+        </View>
+      </View>
+    </ScrollView>
   );
 }
 
+const shadow = {
+  shadowColor: '#16241B',
+  shadowOpacity: 0.08,
+  shadowRadius: 14,
+  shadowOffset: { width: 0, height: 6 },
+  elevation: 3,
+};
+
 const styles = StyleSheet.create({
-  page: {
-    flex: 1,
-    // Fixed height so keyboard open/close on destination cannot shrink this layout
-    // and bounce the bottom sheet.
-    height: SCREEN_H,
-    backgroundColor: color.tint,
-  },
-  sheetFreeze: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    bottom: 0,
-    height: SHEET_MID_H,
-    backgroundColor: color.surface,
-    borderTopLeftRadius: 24,
-    borderTopRightRadius: 24,
-    zIndex: 20,
-    elevation: 20,
-  },
-  mapLayer: {
-    ...StyleSheet.absoluteFill,
-    backgroundColor: color.tint,
-    zIndex: 1,
-  },
-  mapPlaceholder: {
-    ...StyleSheet.absoluteFill,
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: spacing.sm,
-    paddingHorizontal: spacing.lg,
-    backgroundColor: color.tint,
-  },
-  placeholderText: {
-    color: color.muted,
-    fontSize: 15,
-    textAlign: 'center',
-    lineHeight: 21,
-  },
-  pickupPinWrap: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    top: '16%',
-    alignItems: 'center',
-    transform: [{ translateY: -40 }],
-    zIndex: 2,
-  },
-  pickupPin: {
-    alignItems: 'center',
-  },
-  pickupPinHead: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    backgroundColor: '#159447',
-    borderWidth: 3,
-    borderColor: '#FFFFFF',
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.22,
-    shadowRadius: 5,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  pickupPinDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: '#FFFFFF',
-  },
-  pickupPinPoint: {
-    width: 0,
-    height: 0,
-    marginTop: -2,
-    borderLeftWidth: 9,
-    borderRightWidth: 9,
-    borderTopWidth: 14,
-    borderLeftColor: 'transparent',
-    borderRightColor: 'transparent',
-    borderTopColor: '#159447',
-  },
-  pickupPinShadow: {
-    marginTop: 2,
-    width: 14,
-    height: 5,
-    borderRadius: 7,
-    backgroundColor: 'rgba(0,0,0,0.22)',
-  },
-  fabWrap: {
-    position: 'absolute',
-    right: spacing.md,
-    zIndex: 25,
-    elevation: 25,
-  },
-  fab: {
+  page: { flex: 1, backgroundColor: ui.canvas },
+  scroll: { alignItems: 'center', paddingBottom: 28 },
+  column: { gap: 20 },
+  dim: { opacity: 0.75 },
+  flexCopy: { flex: 1, minWidth: 0, gap: 1 },
+
+  header: { flexDirection: 'row', alignItems: 'center', gap: 12 },
+  logo: { width: 46, height: 46, borderRadius: 14, backgroundColor: ui.surface, ...shadow },
+  headerCopy: { flex: 1, minWidth: 0 },
+  greet: { color: ui.muted, fontWeight: '500' },
+  headline: { color: ui.ink, fontWeight: '800', letterSpacing: -0.2 },
+  avatar: {
     width: 44,
     height: 44,
-    borderRadius: 22,
-    backgroundColor: color.surface,
-    borderWidth: 1,
-    borderColor: color.line,
-    alignItems: 'center',
-    justifyContent: 'center',
-    shadowColor: '#000',
-    shadowOpacity: 0.12,
-    shadowRadius: 6,
-    shadowOffset: { width: 0, height: 2 },
-  },
-  sheetContent: {
-    paddingHorizontal: spacing.md,
-    gap: spacing.sm,
-    paddingBottom: 24,
-  },
-  pastRides: {
-    marginBottom: 4,
-  },
-  pastRideRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 14,
-    paddingVertical: 14,
-    paddingHorizontal: 2,
-  },
-  pastRideDivider: {
-    borderBottomWidth: StyleSheet.hairlineWidth,
-    borderBottomColor: '#E5E7EB',
-  },
-  pastRideIcon: {
-    marginTop: 1,
-  },
-  pastRideCopy: {
-    flex: 1,
-    gap: 3,
-  },
-  pastRideTitle: {
-    color: '#111827',
-    fontSize: 16,
-    fontWeight: '700',
-  },
-  pastRideAddress: {
-    color: '#6B7280',
-    fontSize: 13,
-    lineHeight: 18,
-  },
-  reassignBtn: {
-    width: 40,
-    height: 40,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  pickupRow: {
-    flexDirection: 'row',
-    gap: spacing.sm,
-    alignItems: 'flex-start',
-    paddingVertical: spacing.xs,
-  },
-  pickupDot: {
-    width: 10,
-    height: 10,
-    borderRadius: 5,
-    backgroundColor: color.brand,
-    marginTop: 6,
-  },
-  pickupCopy: { flex: 1, gap: 2 },
-  pickupLabel: { color: '#000000', fontSize: 12, fontWeight: '700' },
-  pickupAddress: { color: '#000000', fontSize: 15, lineHeight: 21, fontWeight: '600' },
-  hint: { color: color.amber, fontSize: 13, lineHeight: 18 },
-  whereToRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-  },
-  whereToBtn: {
-    flex: 1,
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 10,
-    minHeight: 52,
-    paddingHorizontal: 14,
-    borderColor: '#159447',
-    borderWidth: 1,
-    borderRadius: radius.field,
-    backgroundColor: color.surface,
-  },
-  whereToText: {
-    flex: 1,
-    color: '#111827',
-    fontSize: 16,
-    fontWeight: '600',
-  },
-  whereToPlaceholder: {
-    color: '#6B7280',
-    fontWeight: '500',
-  },
-  whereToClear: {
-    width: 36,
-    height: 36,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  services: { gap: spacing.sm },
-  serviceTitle: { color: '#000000', fontSize: 16, fontWeight: '600' },
-  serviceRow: { flexDirection: 'row', gap: spacing.sm },
-  serviceTile: {
-    flex: 1,
-    alignItems: 'center',
-    gap: 6,
-    paddingVertical: spacing.sm,
-    paddingHorizontal: spacing.sm,
     borderRadius: 14,
+    borderWidth: 1,
+    borderColor: ui.line,
+    backgroundColor: ui.surface,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  avatarText: { color: ui.green, fontSize: 15, fontWeight: '800' },
+
+  tripCard: { backgroundColor: ui.surface, borderRadius: 22, padding: 8, ...shadow },
+  pickupRow: { flexDirection: 'row', alignItems: 'center', gap: 4, paddingLeft: 10, paddingRight: 2, paddingTop: 4, paddingBottom: 6 },
+  pickupTap: { flex: 1, minWidth: 0, minHeight: 52, flexDirection: 'row', alignItems: 'center', gap: 12 },
+  editText: { color: ui.green, fontWeight: '800', paddingHorizontal: 4 },
+  locateBtnOn: { backgroundColor: ui.greenTint },
+  pickupDot: {
+    width: 18,
+    height: 18,
+    borderRadius: 9,
+    backgroundColor: ui.greenBright,
+    borderWidth: 3,
+    borderColor: ui.greenTint,
+  },
+  label: { color: ui.muted, fontWeight: '700' },
+  pickupAddress: { color: ui.ink, fontWeight: '700' },
+  locateBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', borderRadius: 12 },
+  hint: { color: ui.goldInk, paddingHorizontal: 10, paddingBottom: 8 },
+  whereRow: { flexDirection: 'row', alignItems: 'center', borderRadius: 16, backgroundColor: ui.canvas },
+  whereBtn: {
+    flex: 1,
+    minHeight: 56,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingHorizontal: 14,
+    borderRadius: 16,
+  },
+  clearBtn: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center', marginRight: 4 },
+  whereText: { flex: 1, color: ui.ink, fontWeight: '700' },
+  whereTextFilled: { fontWeight: '700' },
+  nowChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 99,
+    backgroundColor: ui.surface,
+    borderWidth: 1,
+    borderColor: ui.line,
+  },
+  nowText: { color: ui.ink, fontSize: 12, fontWeight: '700' },
+
+  section: { gap: 12 },
+  sectionTitle: { color: ui.ink, fontWeight: '800' },
+  serviceRow: { flexDirection: 'row' },
+  serviceCard: {
+    flex: 1,
+    borderRadius: 20,
+    padding: 14,
+    overflow: 'hidden',
     borderWidth: 2,
     borderColor: 'transparent',
   },
-  serviceTileOn: {
-    borderColor: '#159447',
-    backgroundColor: '#F0FAF3',
+  serviceCardOn: { borderColor: ui.greenBright },
+  serviceName: { color: ui.ink, fontWeight: '800' },
+  serviceMeta: { fontWeight: '600', marginTop: 2 },
+  serviceCopy: { zIndex: 1 },
+  serviceImg: { position: 'absolute', right: -4, bottom: -2 },
+
+  promoWrap: { gap: 10 },
+  promoTrack: { gap: 12 },
+  promo: {
+    borderRadius: 20,
+    backgroundColor: ui.green,
+    paddingHorizontal: 18,
+    paddingVertical: 16,
+    justifyContent: 'center',
+    gap: 4,
+    overflow: 'hidden',
   },
-  serviceIconBox: {
-    width: '100%',
-    height: 64,
+  promoBlobBig: {
+    position: 'absolute',
+    right: -40,
+    top: -60,
+    width: 160,
+    height: 160,
+    borderRadius: 80,
+    backgroundColor: 'rgba(255,255,255,0.07)',
+  },
+  promoBlobGold: {
+    position: 'absolute',
+    right: -20,
+    bottom: -40,
+    width: 96,
+    height: 96,
+    borderRadius: 48,
+    backgroundColor: 'rgba(217,154,22,0.35)',
+  },
+  promoTag: { alignSelf: 'flex-start', backgroundColor: ui.gold, borderRadius: 99, paddingHorizontal: 9, paddingVertical: 3 },
+  promoTagText: { color: ui.ink, fontSize: 11, fontWeight: '800', letterSpacing: 0.4 },
+  promoTitle: { color: '#FFFFFF', fontWeight: '800', letterSpacing: -0.2 },
+  promoBody: { color: '#DDF2E5', fontWeight: '500' },
+  promoDots: { flexDirection: 'row', justifyContent: 'center', gap: 6 },
+  promoDot: { width: 6, height: 6, borderRadius: 3, backgroundColor: '#D0D5D2' },
+  promoDotOn: { width: 16, backgroundColor: ui.greenBright },
+
+  pastRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingVertical: 10, minHeight: 60 },
+  pastDivider: { borderBottomWidth: StyleSheet.hairlineWidth, borderBottomColor: ui.line },
+  pastIcon: {
+    width: 40,
+    height: 40,
     borderRadius: 12,
+    backgroundColor: ui.surface,
     borderWidth: 1,
-    borderColor: '#F3F4F6',
-    backgroundColor: '#F3F4F6',
+    borderColor: ui.line,
     alignItems: 'center',
     justifyContent: 'center',
-    overflow: 'hidden',
-    paddingHorizontal: 10,
-    paddingVertical: 6,
   },
-  serviceIconBoxOn: {
-    borderColor: '#159447',
-    backgroundColor: '#FFFFFF',
-  },
-  serviceIcon: { width: 52, height: 40 },
-  serviceLabel: { color: '#000000', fontSize: 14, fontWeight: '700' },
-  serviceLabelOn: { color: '#159447' },
-  promoWrap: {
-    width: '100%',
-    gap: 8,
-  },
-  promoPager: {
-    width: PROMO_W,
-    borderRadius: 24,
-    overflow: 'hidden',
-  },
-  promoBanner: {
-    width: PROMO_W,
-    height: PROMO_H,
-    borderRadius: 24,
-  },
-  promoDots: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 6,
-  },
-  promoDot: {
-    width: 6,
-    height: 6,
-    borderRadius: 3,
-    backgroundColor: '#D0D5D2',
-  },
-  promoDotActive: {
-    width: 14,
-    backgroundColor: '#159447',
-  },
-  dim: { opacity: 0.75 },
+  pastTitle: { color: ui.ink, fontWeight: '700' },
+  pastAddress: { color: ui.muted },
 });

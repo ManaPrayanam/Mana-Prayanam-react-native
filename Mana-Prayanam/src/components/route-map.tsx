@@ -11,7 +11,15 @@ import {
 import { StyleSheet, Text, View } from 'react-native';
 import NativeWebView from 'react-native-webview';
 import type { MapCoords } from '@/api/geocode';
-import { AUTO_MARKER_DATA_URI, BIKE_MARKER_DATA_URI } from '@/components/vehicle-marker-data';
+import type { NearbyVehicle } from '@/api/rides';
+import {
+  AUTO_FACES_RIGHT,
+  AUTO_MARKER_DATA_URI,
+  AUTO_MARKER_SIZE,
+  BIKE_FACES_RIGHT,
+  BIKE_MARKER_DATA_URI,
+  BIKE_MARKER_SIZE,
+} from '@/components/vehicle-marker-data';
 
 type MapWebViewHandle = { injectJavaScript: (script: string) => void };
 const WebView = NativeWebView as unknown as ComponentType<{
@@ -44,21 +52,26 @@ type Props = {
   pickup: MapCoords;
   drop: MapCoords;
   route: [number, number][];
-  nearby: Array<{ lat: number; lng: number; bearing?: number }>;
+  nearby: NearbyVehicle[];
   vehicle: 'bike' | 'auto';
   pickupLabel: string;
   dropLabel: string;
   bottomPadRatio?: number;
+  onPickupCenteredChange?: (centered: boolean) => void;
   onEditPickup?: () => void;
   onEditDrop?: () => void;
   onApproachEta?: (mins: number | null) => void;
+  /** Minutes for the nearest free bike / auto to reach the pickup (from the map's fleet). */
+  onFleetEta?: (eta: { bike: number | null; auto: number | null }) => void;
+  /** Called once the map has loaded (camera and radar calls work from then on). */
+  onReady?: () => void;
 };
 
 function makeHtml(
   pickup: MapCoords,
   drop: MapCoords,
   route: [number, number][],
-  nearby: Array<{ lat: number; lng: number; bearing?: number }>,
+  nearby: NearbyVehicle[],
   bikeIcon: string,
   autoIcon: string,
   initialVehicle: 'bike' | 'auto',
@@ -78,7 +91,7 @@ function makeHtml(
 <style>
 html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
 .pin{
-  width:28px;height:40px;position:relative;
+  width:28px;height:40px;
   filter:drop-shadow(0 2px 3px rgba(0,0,0,.35));
 }
 .pin svg{display:block;width:28px;height:40px}
@@ -86,7 +99,6 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
   width:22px;height:22px;border-radius:50%;
   background:#159447;border:3px solid #fff;
   box-shadow:0 1px 5px rgba(0,0,0,.35);
-  position:relative;
 }
 .pickup-dot:after{
   content:'';position:absolute;left:50%;top:50%;
@@ -106,17 +118,23 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
   display:flex;align-items:center;justify-content:center;flex-shrink:0;
 }
 .tag .edit svg{width:11px;height:11px}
-.fleet-wrap{width:34px;height:34px;display:flex;align-items:center;justify-content:center;background:transparent}
-.fleet{width:30px;height:30px;object-fit:contain;background:transparent;border:0;border-radius:0;filter:drop-shadow(0 1px 2px rgba(0,0,0,.4))}
+.fleet-wrap{width:52px;height:52px;display:flex;align-items:center;justify-content:center;background:transparent;transition:opacity .7s ease}
+.fleet{object-fit:contain;background:transparent;border:0;border-radius:0;transform-origin:50% 50%;transition:transform .3s ease;filter:drop-shadow(0 4px 3px rgba(0,0,0,.28))}
+.eta-bubble{
+  background:#fff;color:#16241B;border-radius:10px;padding:6px 10px;
+  font:800 14px -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;
+  box-shadow:0 3px 10px rgba(0,0,0,.2);pointer-events:none;
+}
 .driver-wrap{
-  width:40px;height:40px;display:flex;align-items:center;justify-content:center;
+  width:56px;height:56px;display:flex;align-items:center;justify-content:center;
   background:transparent;
 }
 .driver-wrap img{
-  width:36px;height:36px;object-fit:contain;display:block;
-  filter:drop-shadow(0 1px 3px rgba(0,0,0,.45));
+  width:52px;height:48px;object-fit:contain;display:block;
+  transition:transform .3s ease;filter:drop-shadow(0 4px 3px rgba(0,0,0,.3));
 }
-.radar-wrap{width:160px;height:160px;position:relative;pointer-events:none}
+/* No 'position' on marker roots: MapLibre makes them absolute; overriding it shifts markers. */
+.radar-wrap{width:160px;height:160px;pointer-events:none}
 .radar-ring{
   position:absolute;left:50%;top:50%;width:100%;height:100%;box-sizing:border-box;
   border:2.5px solid rgba(21,148,71,.85);border-radius:50%;
@@ -143,6 +161,18 @@ const drop = ${JSON.stringify([drop.lng, drop.lat])};
 const route = ${JSON.stringify(line)};
 const nearby = ${JSON.stringify(nearby)};
 const icons = { bike: ${JSON.stringify(bikeIcon)}, auto: ${JSON.stringify(autoIcon)} };
+const iconSize = ${JSON.stringify({ bike: BIKE_MARKER_SIZE, auto: AUTO_MARKER_SIZE })};
+const facesRight = ${JSON.stringify({ bike: BIKE_FACES_RIGHT, auto: AUTO_FACES_RIGHT })};
+/**
+ * Vehicles stay upright (like Uber); only mirror so they face the way they drive.
+ * Heading west (bearing 180–360) → face left, otherwise face right.
+ */
+function faceFor(kind, bearing) {
+  const b = ((bearing % 360) + 360) % 360;
+  const west = b > 180 && b < 360;
+  const flip = facesRight[kind] ? west : !west;
+  return flip ? 'scaleX(-1)' : 'scaleX(1)';
+}
 let currentVehicle = ${JSON.stringify(initialVehicle)};
 const pickupLabel = ${JSON.stringify(pickupLabel)};
 const dropLabel = ${JSON.stringify(dropLabel)};
@@ -184,25 +214,27 @@ try {
     style: { version: 8, sources: { streets: { type: 'raster',
       tiles: ['https://tile.openstreetmap.org/{z}/{x}/{y}.png'],
       tileSize: 256, maxzoom: 19, attribution: '© OpenStreetMap' } },
-      layers: [{ id: 'streets', type: 'raster', source: 'streets' }] }
+      // Light grey street map (like ride apps) so vehicles and the route stand out.
+      layers: [{ id: 'streets', type: 'raster', source: 'streets',
+        paint: { 'raster-saturation': -0.9, 'raster-brightness-min': 0.12, 'raster-contrast': -0.08 } }] }
   });
   // Exposed so RN can force camera/markers even if page JS is stale
   window.__map = map;
   window.__pickup = pickup;
 
   /**
-   * Road-snapped nearby fleet. Marker art faces RIGHT (east), so CSS rotate
-   * is geographicBearing - 90. Keep upright (no upside-down flips).
+   * Road-snapped nearby fleet. Marker art is top-down and points UP (north),
+   * so CSS rotate = the road's compass bearing (0 = north, 90 = east).
    */
-  function fleetFromNearby() {
-    if (!nearby || !nearby.length) return [];
-    return nearby.map((v, i) => {
+  function fleetFromNearby(list) {
+    if (!list || !list.length) return [];
+    return list.map((v, i) => {
       let bearing = typeof v.bearing === 'number' ? v.bearing : (i * 45);
       bearing = ((bearing % 360) + 360) % 360;
-      // Don't show the icon upside-down on screen — flip 180 if needed
-      if (bearing > 90 && bearing < 270) bearing = (bearing + 180) % 360;
-      const angle = bearing - 90; // art faces east
-      return { lng: v.lng, lat: v.lat, angle };
+      const angle = bearing; // compass bearing; used only to pick left/right facing
+      const kind = v.kind === 'auto' ? 'auto' : 'bike';
+      const path = Array.isArray(v.path) && v.path.length >= 2 ? v.path : null;
+      return { lng: v.lng, lat: v.lat, angle, kind, path };
     });
   }
 
@@ -260,6 +292,17 @@ try {
     };
   }
 
+  let pickupCentered = null;
+  function reportPickupCentered() {
+    const centered = map.getCenter().distanceTo(pickup) < 25;
+    if (centered !== pickupCentered) {
+      pickupCentered = centered;
+      post({ type: 'pickupCentered', centered: centered });
+    }
+  }
+  map.on('move', reportPickupCentered);
+  map.on('load', reportPickupCentered);
+
   window.goToPickup = function() {
     map.easeTo({
       center: pickup,
@@ -272,7 +315,7 @@ try {
     map.easeTo({ bearing: 0, duration: 350 });
   };
   window.fitRoute = function() { fitFullTrip(); };
-  window.fitPickupArea = function() { fitPickupArea(fleetFromNearby()); };
+  window.fitPickupArea = function() { fitPickupArea(fleetFromNearby(nearby)); };
   const fleetMarkers = [];
   let radarMarker = null;
   let driverMarker = null;
@@ -282,12 +325,52 @@ try {
   let approachStart = null;
   let approachEnd = null;
 
+  /** Bike selected → only bikes on the map; Auto selected → only autos. */
   window.setVehicleIcon = function(kind) {
     currentVehicle = kind === 'auto' ? 'auto' : 'bike';
-    const src = icons[currentVehicle];
-    fleetImgs.forEach((img) => { img.src = src; });
-    if (driverImgEl) driverImgEl.src = src;
+    fleetMarkers.forEach((m) => {
+      m.getElement().style.display = m.__kind === currentVehicle ? 'flex' : 'none';
+    });
+    if (driverImgEl) driverImgEl.src = icons[currentVehicle];
+    updateEtaBubble();
   };
+
+  function kmBetween(a, b) {
+    const toRad = (d) => d * Math.PI / 180;
+    const dLat = toRad(b[1] - a[1]);
+    const dLng = toRad(b[0] - a[0]);
+    const h = Math.sin(dLat / 2) ** 2 + Math.cos(toRad(a[1])) * Math.cos(toRad(b[1])) * Math.sin(dLng / 2) ** 2;
+    return 2 * 6371 * Math.asin(Math.sqrt(h));
+  }
+  /** Rough minutes for the nearest free vehicle of a kind to reach the pickup. */
+  function nearestEta(kind) {
+    let best = null;
+    fleetMarkers.forEach((m) => {
+      if (m.__kind !== kind || m.__away) return;
+      const ll = m.getLngLat();
+      const km = kmBetween(pickup, [ll.lng, ll.lat]);
+      if (best === null || km < best) best = km;
+    });
+    if (best === null) return null;
+    // ~1 min to start + city speed (bikes ~18 km/h, autos ~14 km/h on short hops)
+    return Math.max(2, Math.round(1 + best * (kind === 'auto' ? 4.3 : 3.3) + (kind === 'auto' ? 1 : 0)));
+  }
+  let etaBubble = null;
+  let lastEtaKey = '';
+  function updateEtaBubble() {
+    const eta = { bike: nearestEta('bike'), auto: nearestEta('auto') };
+    const key = eta.bike + '/' + eta.auto;
+    if (key !== lastEtaKey) {
+      lastEtaKey = key;
+      post({ type: 'fleetEta', bike: eta.bike, auto: eta.auto });
+    }
+    const mins = eta[currentVehicle];
+    if (!etaBubble) return;
+    const el = etaBubble.getElement();
+    if (mins === null || !fleetMarkers.length) { el.style.display = 'none'; return; }
+    el.style.display = 'block';
+    el.textContent = mins + ' min';
+  }
   let pickDotMarker = null;
   let dropPinMarker = null;
   let pickupTagMarker = null;
@@ -307,10 +390,104 @@ try {
       try { m.remove(); } catch (_) {}
     }
     fleetImgs.length = 0;
+    movers.length = 0;
+    if (fleetTimer) { clearInterval(fleetTimer); fleetTimer = null; }
+    if (etaBubble) etaBubble.getElement().style.display = 'none';
   };
 
+  // ---- Live fleet: vehicles drive along their road, leave, and new ones arrive ----
+  const movers = [];
+  let fleetTimer = null;
+  const TICK_MS = 100;
+  function buildMover(marker, img, kind, path, start) {
+    const seg = [];
+    let total = 0;
+    for (let k = 1; k < path.length; k++) {
+      const d = kmBetween(path[k - 1], path[k]) * 1000;
+      seg.push(d);
+      total += d;
+    }
+    if (total < 15) return null;
+    // Start where the vehicle was placed (nearest path point).
+    let best = 0, bestD = Infinity, acc = 0, startDist = 0;
+    for (let k = 0; k < path.length; k++) {
+      const d = kmBetween(path[k], start);
+      if (d < bestD) { bestD = d; best = k; startDist = acc; }
+      if (k < seg.length) acc += seg[k];
+    }
+    // Metres per second (bikes a bit quicker), with some variety between vehicles.
+    const base = kind === 'auto' ? 5 : 6.5;
+    return {
+      marker, img, path, seg, total,
+      dist: Math.min(startDist, total * 0.6),
+      speed: base * (0.8 + Math.random() * 0.4),
+      waitUntil: 0,
+      lastFace: null,
+    };
+  }
+  function pointOnPath(m) {
+    let d = m.dist;
+    for (let k = 0; k < m.seg.length; k++) {
+      if (d <= m.seg[k] || k === m.seg.length - 1) {
+        const f = m.seg[k] ? Math.min(1, d / m.seg[k]) : 0;
+        const a = m.path[k], b = m.path[k + 1];
+        return { ll: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f], bearing: bearingDeg(a, b) };
+      }
+      d -= m.seg[k];
+    }
+    return null;
+  }
+  function turnTo(m, bearing) {
+    // On a road running almost straight north/south keep the current facing (no flicker).
+    const sin = Math.sin(bearing * Math.PI / 180);
+    if (m.lastFace && Math.abs(sin) < 0.25) return;
+    const face = faceFor(m.marker.__kind, bearing);
+    if (face === m.lastFace) return;
+    m.lastFace = face;
+    m.img.style.transform = face;
+  }
+  let etaTick = 0;
+  function tickFleet() {
+    const now = Date.now();
+    const dt = TICK_MS / 1000;
+    movers.forEach((m) => {
+      const el = m.marker.getElement();
+      if (m.waitUntil) {
+        if (now < m.waitUntil) return;
+        // A "new" vehicle appears at the start of the road.
+        m.waitUntil = 0;
+        m.dist = 0;
+        m.speed = (m.marker.__kind === 'auto' ? 5 : 6.5) * (0.8 + Math.random() * 0.4);
+        m.marker.__away = false;
+        const p0 = pointOnPath(m);
+        if (p0) { m.marker.setLngLat(p0.ll); m.lastFace = null; turnTo(m, p0.bearing); }
+        el.style.opacity = '1';
+        return;
+      }
+      m.dist += m.speed * dt;
+      if (m.dist >= m.total) {
+        // Driver took a ride / drove off: fade out, come back as a new vehicle later.
+        m.marker.__away = true;
+        el.style.opacity = '0';
+        m.waitUntil = now + 2500 + Math.random() * 5000;
+        return;
+      }
+      const p = pointOnPath(m);
+      if (!p) return;
+      m.marker.setLngLat(p.ll);
+      turnTo(m, p.bearing);
+    });
+    // Refresh "X min" every ~2 s from wherever the nearest vehicle is now.
+    etaTick += 1;
+    if (etaTick % 20 === 0) updateEtaBubble();
+  }
+  function startFleetMotion() {
+    if (fleetTimer || !movers.length) return;
+    fleetTimer = setInterval(tickFleet, TICK_MS);
+  }
+
   window.startSearchRadar = function() {
-    window.clearFleet();
+    // Nearby vehicles stay on the map while searching (the ride screen adds them after 10 s).
     // Hide trip route + drop pin so only pickup + radar rings show (no extra green pins)
     setTripRouteVisible(false);
     if (dropPinMarker) dropPinMarker.getElement().style.display = 'none';
@@ -338,15 +515,17 @@ try {
     }
   };
 
+  /** Compass bearing a → b ([lng, lat]); longitude scaled by latitude so angles are true. */
   function bearingDeg(a, b) {
-    return Math.atan2(b[0] - a[0], b[1] - a[1]) * 180 / Math.PI;
+    const k = Math.cos(((a[1] + b[1]) / 2) * Math.PI / 180);
+    return Math.atan2((b[0] - a[0]) * k, b[1] - a[1]) * 180 / Math.PI;
   }
 
-  /** Fleet art faces UP in the PNG → CSS rotate = geographic bearing. */
+  /** Driver marker stays upright; mirror it to face the way it is driving. */
   function faceAlong(img, from, to) {
-    let angle = bearingDeg(from, to);
-    angle = ((angle % 360) + 360) % 360;
-    img.style.transform = 'rotate(' + angle + 'deg)';
+    const angle = bearingDeg(from, to);
+    if (Math.abs(Math.sin(angle * Math.PI / 180)) < 0.25 && img.style.transform) return;
+    img.style.transform = faceFor(currentVehicle, angle);
   }
 
   /** Frame vehicle origin + pickup ABOVE the sheet using jumpTo (fitBounds was failing). */
@@ -642,6 +821,44 @@ try {
       .catch(function() {});
   };
 
+  /** Draw the free bikes/autos (only the selected type shows) and start them driving. */
+  function buildFleet(list) {
+    const fleet = fleetFromNearby(list);
+    fleet.forEach((spot) => {
+      const wrap = document.createElement('div');
+      wrap.className = 'fleet-wrap';
+      const img = document.createElement('img');
+      img.className = 'fleet';
+      img.src = icons[spot.kind];
+      img.style.width = iconSize[spot.kind].w + 'px';
+      img.style.height = iconSize[spot.kind].h + 'px';
+      img.style.transform = faceFor(spot.kind, spot.angle);
+      wrap.appendChild(img);
+      wrap.style.display = spot.kind === currentVehicle ? 'flex' : 'none';
+      fleetImgs.push(img);
+      const marker = new maplibregl.Marker({ element: wrap, anchor: 'center' })
+        .setLngLat([spot.lng, spot.lat]).addTo(map);
+      marker.__kind = spot.kind;
+      fleetMarkers.push(marker);
+      if (spot.path) {
+        const mover = buildMover(marker, img, spot.kind, spot.path, [spot.lng, spot.lat]);
+        if (mover) movers.push(mover);
+      }
+    });
+
+  }
+
+  /** Swap in a new fleet (e.g. road-snapped vehicles) without reloading the map. */
+  window.setFleet = function(list) {
+    // Allowed during the search radar (nearby vehicles show around the pickup, like Uber),
+    // but not once a driver is on the way.
+    if (driverMarker || window.__originMk) return;
+    window.clearFleet();
+    buildFleet(list || []);
+    updateEtaBubble();
+    startFleetMotion();
+  };
+
   map.on('load', () => {
     map.addSource('route', {
       type: 'geojson',
@@ -652,14 +869,14 @@ try {
       type: 'line',
       source: 'route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#86EFAC', 'line-width': 10, 'line-opacity': 0.55 }
+      paint: { 'line-color': '#86EFAC', 'line-width': 3.5, 'line-opacity': 0.55 }
     });
     map.addLayer({
       id: 'route-line',
       type: 'line',
       source: 'route',
       layout: { 'line-join': 'round', 'line-cap': 'round' },
-      paint: { 'line-color': '#159447', 'line-width': 5, 'line-opacity': 1 }
+      paint: { 'line-color': '#159447', 'line-width': 3.5, 'line-opacity': 1 }
     });
 
     // Rapido-style green circle at pickup
@@ -686,20 +903,16 @@ try {
       }).setLngLat(drop).addTo(map);
     }
 
-    const fleet = fleetFromNearby();
-    fleet.forEach((spot) => {
-      const wrap = document.createElement('div');
-      wrap.className = 'fleet-wrap';
-      const img = document.createElement('img');
-      img.className = 'fleet';
-      img.src = icons[currentVehicle];
-      img.style.transform = 'rotate(' + spot.angle + 'deg)';
-      wrap.appendChild(img);
-      fleetImgs.push(img);
-      const marker = new maplibregl.Marker({ element: wrap, anchor: 'center' })
-        .setLngLat([spot.lng, spot.lat]).addTo(map);
-      fleetMarkers.push(marker);
-    });
+    buildFleet(nearby);
+
+    // "4 min" bubble beside the pickup: nearest free vehicle of the selected type.
+    const bubble = document.createElement('div');
+    bubble.className = 'eta-bubble';
+    bubble.style.display = 'none';
+    etaBubble = new maplibregl.Marker({ element: bubble, anchor: 'left', offset: [16, 0] })
+      .setLngLat(pickup).addTo(map);
+    updateEtaBubble();
+    startFleetMotion();
 
     // Quote screen: show full pickup → drop route (not just pickup area)
     fitFullTrip();
@@ -720,15 +933,22 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
     pickupLabel,
     dropLabel,
     bottomPadRatio = 0.5,
+    onPickupCenteredChange,
     onEditPickup,
     onEditDrop,
     onApproachEta,
+    onFleetEta,
+    onReady,
   },
   ref,
 ) {
   const web = useRef<MapWebViewHandle>(null);
   const etaCb = useRef(onApproachEta);
   etaCb.current = onApproachEta;
+  const fleetEtaCb = useRef(onFleetEta);
+  fleetEtaCb.current = onFleetEta;
+  const readyCb = useRef(onReady);
+  readyCb.current = onReady;
   const [failed, setFailed] = useState(false);
   const source = useMemo(
     () => ({
@@ -745,10 +965,18 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
         bottomPadRatio,
       ),
     }),
-    // Intentionally omit `vehicle` — icon swaps via injectJS (no map flicker).
+    // Intentionally omit `vehicle` and `nearby` — both update via injectJS (no map reload).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [pickup, drop, route, nearby, pickupLabel, dropLabel, bottomPadRatio],
+    [pickup, drop, route, pickupLabel, dropLabel, bottomPadRatio],
   );
+
+  // A new fleet (e.g. road-snapped vehicles arriving after the quote) is swapped in live.
+  const firstNearby = useRef(nearby);
+  const mapReady = useRef(false);
+  useEffect(() => {
+    if (nearby === firstNearby.current || !mapReady.current) return;
+    web.current?.injectJavaScript(`window.setFleet?.(${JSON.stringify(nearby)}); true;`);
+  }, [nearby]);
 
   useEffect(() => {
     web.current?.injectJavaScript(
@@ -808,10 +1036,10 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
             try {
               if (window.__originMk) { window.__originMk.remove(); window.__originMk = null; }
               var wrap = document.createElement('div');
-              wrap.style.cssText = 'width:40px;height:40px;display:flex;align-items:center;justify-content:center;background:transparent;';
+              wrap.style.cssText = 'width:56px;height:56px;display:flex;align-items:center;justify-content:center;background:transparent;';
               var img = document.createElement('img');
               img.src = iconUri;
-              img.style.cssText = 'width:36px;height:36px;object-fit:contain;display:block;filter:drop-shadow(0 1px 3px rgba(0,0,0,.45));';
+              img.style.cssText = 'width:52px;height:48px;object-fit:contain;display:block;filter:drop-shadow(0 4px 3px rgba(0,0,0,.3));';
               wrap.appendChild(img);
               window.__originMk = new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat([lng, lat]).addTo(m);
             } catch (e) {}
@@ -846,7 +1074,7 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
     },
   }));
 
-  const mapKey = `${pickup.lat},${pickup.lng},${drop.lat},${drop.lng},${nearby.length}`;
+  const mapKey = `${pickup.lat},${pickup.lng},${drop.lat},${drop.lng}`;
 
   return (
     <View style={styles.container}>
@@ -862,12 +1090,23 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
         onMessage={({ nativeEvent }) => {
           try {
             const message = JSON.parse(nativeEvent.data);
+            if (message.type === 'pickupCentered') onPickupCenteredChange?.(message.centered === true);
             if (message.type === 'error') setFailed(true);
             if (message.type === 'ready') {
               setFailed(false);
+              mapReady.current = true;
+              readyCb.current?.();
+              // Fleet may have been updated while the map was still loading.
+              if (nearby !== firstNearby.current) {
+                web.current?.injectJavaScript(`window.setFleet?.(${JSON.stringify(nearby)}); true;`);
+              }
               web.current?.injectJavaScript(
                 `window.setVehicleIcon?.(${JSON.stringify(vehicle)}); true;`,
               );
+            }
+            if (message.type === 'fleetEta') {
+              const n = (v: unknown) => (typeof v === 'number' ? v : null);
+              fleetEtaCb.current?.({ bike: n(message.bike), auto: n(message.auto) });
             }
             if (message.type === 'editPickup') onEditPickup?.();
             if (message.type === 'editDrop') onEditDrop?.();

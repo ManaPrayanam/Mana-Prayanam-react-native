@@ -1,12 +1,13 @@
 import { Ionicons } from '@expo/vector-icons';
 import { Tabs } from 'expo-router';
 import type { ComponentProps } from 'react';
-import { Platform, StyleSheet } from 'react-native';
+import { Platform, StyleSheet, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
-const NAV_GREEN = '#159447';
-const ICON = '#FFFFFF';
-const ICON_MUTED = 'rgba(255,255,255,0.72)';
+const ICON = '#12803D';
+const ICON_MUTED = '#5E6B62';
+const PILL = '#E8F6EE';
+const BAR_LINE = '#E5E2D6';
 
 type IconName = ComponentProps<typeof Ionicons>['name'];
 
@@ -20,19 +21,32 @@ function TabIcon({
   filled: IconName;
 }) {
   return (
-    <Ionicons
-      name={focused ? filled : outline}
-      size={24}
-      color={focused ? ICON : ICON_MUTED}
-    />
+    <View style={[styles.iconPill, focused && styles.iconPillOn]}>
+      <Ionicons
+        name={focused ? filled : outline}
+        size={22}
+        color={focused ? ICON : ICON_MUTED}
+      />
+    </View>
   );
 }
+
+const styles = StyleSheet.create({
+  iconPill: {
+    width: 52,
+    height: 28,
+    borderRadius: 14,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  iconPillOn: { backgroundColor: PILL },
+});
 
 export default function TabsLayout() {
   const insets = useSafeAreaInsets();
   // Lift labels above home-indicator / system nav line
   const bottomPad = Math.max(insets.bottom, Platform.OS === 'android' ? 10 : 8) + 6;
-  const tabBarHeight = 52 + bottomPad;
+  const tabBarHeight = 66 + bottomPad;
 
   return (
     <Tabs
@@ -42,7 +56,8 @@ export default function TabsLayout() {
         tabBarInactiveTintColor: ICON_MUTED,
         tabBarLabelStyle: {
           fontSize: 11,
-          fontWeight: '700',
+          fontWeight: '800',
+          marginTop: 2,
           marginBottom: 2,
         },
         tabBarIconStyle: {
@@ -52,8 +67,8 @@ export default function TabsLayout() {
           paddingTop: 4,
         },
         tabBarStyle: {
-          backgroundColor: NAV_GREEN,
-          borderTopColor: NAV_GREEN,
+          backgroundColor: '#FFFFFF',
+          borderTopColor: BAR_LINE,
           borderTopWidth: StyleSheet.hairlineWidth,
           height: tabBarHeight,
           paddingTop: 6,

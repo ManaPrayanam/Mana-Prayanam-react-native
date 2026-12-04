@@ -1,53 +1,38 @@
+import { MyLocationIcon } from '@/components/my-location-icon';
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Image,
-  Modal,
   Pressable,
   StyleSheet,
   Text,
-  Vibration,
+  useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { errorMessage } from '@/api/client';
-import { fetchRideQuote, requestRide, type RideQuote } from '@/api/rides';
+import { ApiError, errorMessage } from '@/api/client';
+import {
+  fetchRideQuote,
+  requestRide,
+  snapNearbyToRoads,
+  type NearbyVehicle,
+  type PaymentMethod,
+  type RideQuote,
+} from '@/api/rides';
 import { useSession } from '@/auth/session';
-import { ArriveSound } from '@/components/arrive-sound';
+import { CouponSheet, type AppliedCoupon } from '@/components/coupon-sheet';
 import { PayIcon, type PayIconKind } from '@/components/payment-icons';
 import { RouteMap, type RouteMapHandle } from '@/components/route-map';
 import { SwipeToBook } from '@/components/swipe-to-book';
+import { rememberBookedRide } from '@/location/booked-ride';
 import { getRideDraft, setRideDraft } from '@/location/ride-draft';
 import { color, spacing } from '@/theme/brand';
 
 type Vehicle = 'bike' | 'auto';
 type PayMethod = PayIconKind;
-type BookPhase = 'quote' | 'searching' | 'matched';
 
-const DUMMY_DRIVERS = {
-  bike: {
-    name: 'Ravi Kumar',
-    rating: '4.8',
-    trips: '2.1k',
-    vehicle: 'Honda Activa',
-    plate: 'AP 39 BK 4521',
-    etaMin: 7,
-    distKm: 1.8,
-    photo: 'https://randomuser.me/api/portraits/men/32.jpg',
-  },
-  auto: {
-    name: 'Suresh Naidu',
-    rating: '4.9',
-    trips: '3.4k',
-    vehicle: 'Bajaj RE Auto',
-    plate: 'AP 39 AT 8821',
-    etaMin: 7,
-    distKm: 1.8,
-    photo: 'https://randomuser.me/api/portraits/men/45.jpg',
-  },
-} as const;
 
 const PAY_OPTIONS: PayMethod[] = ['Cash', 'UPI', 'Card'];
 
@@ -66,78 +51,66 @@ const G = {
   sheet: '#FFFFFF',
 };
 
-function Sparkles() {
-  return (
-    <View style={styles.sparkles}>
-      <View style={[styles.spark, styles.spark1]} />
-      <View style={[styles.spark, styles.spark2]} />
-      <View style={[styles.spark, styles.spark3]} />
-      <View style={[styles.spark, styles.spark4]} />
-    </View>
-  );
+/** Fare sheet palette (matches the Mana Prayanam mockup). */
+const Q = {
+  ink: '#16241B',
+  muted: '#5E6B62',
+  line: '#E5E2D6',
+  green: '#12803D',
+  greenBright: color.brand,
+  greenTint: color.tint,
+  selectedBg: '#F4FBF7',
+  goldTint: color.amberTint,
+  goldInk: '#6B4600',
+};
+
+const VEHICLES = [
+  { id: 'bike', name: 'Bike Direct', seats: '1 seat', tint: color.tint, img: require('@/assets/images/fleet/bike-3d.png') },
+  { id: 'auto', name: 'Auto', seats: '3 seats', tint: color.amberTint, img: require('@/assets/images/fleet/auto-3d.png') },
+] as const;
+
+/** Rough driver ETA from trip length (same rule the sheet used before). */
+function etaFor(durationMin: number) {
+  return Math.max(2, Math.min(8, Math.round(durationMin * 0.22) || 3));
 }
 
-function DashedLine() {
-  return (
-    <View style={styles.dashCol}>
-      {Array.from({ length: 5 }).map((_, i) => (
-        <View key={i} style={styles.dashSeg} />
-      ))}
-    </View>
-  );
+function clock(d: Date) {
+  const h = d.getHours();
+  const m = String(d.getMinutes()).padStart(2, '0');
+  return `${h % 12 || 12}:${m} ${h >= 12 ? 'pm' : 'am'}`;
 }
 
 export function RideQuoteScreen() {
   const insets = useSafeAreaInsets();
   const { authenticated } = useSession();
   const mapRef = useRef<RouteMapHandle>(null);
-  const [draftTick, setDraftTick] = useState(0);
+  const [pickupCentered, setPickupCentered] = useState(false);
+  const { width } = useWindowDimensions();
+  // 1.0 on a 390 pt phone; a little smaller on 320 pt phones, a little bigger on tablets.
+  const scale = Math.max(0.88, Math.min((Math.min(width, 560) - 36) / 354, 1.1));
+  const fs = (size: number) => Math.round(size * scale);
+  const narrow = width < 360;
+  const tile = narrow ? 54 : 64;
+  // Clock for the "Drop 6:42 pm" estimates; refreshed every 30 s.
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const t = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(t);
+  }, []);
   const draft = getRideDraft();
   const [quote, setQuote] = useState<RideQuote | null>(null);
+  /** Nearby fleet: the quote's list at first, then the road-snapped one when it's ready. */
+  const [fleet, setFleet] = useState<NearbyVehicle[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [vehicle, setVehicle] = useState<Vehicle>(() => getRideDraft().vehicle || 'bike');
   const [payMethod, setPayMethod] = useState<PayMethod>('Cash');
-  const [payOpen, setPayOpen] = useState(false);
+  const [coupon, setCoupon] = useState<AppliedCoupon | null>(null);
+  /** Nearest free bike / auto, in minutes, as the map measured it. */
+  const [fleetEta, setFleetEta] = useState<{ bike: number | null; auto: number | null }>({ bike: null, auto: null });
+  const [couponOpen, setCouponOpen] = useState(false);
   const [booking, setBooking] = useState(false);
-  const [phase, setPhase] = useState<BookPhase>('quote');
-  const [rideId, setRideId] = useState<string | null>(null);
-  const [rideOtp, setRideOtp] = useState<string | null>(null);
-  const [liveEtaMin, setLiveEtaMin] = useState<number | null>(null);
-  const [arrivedNotice, setArrivedNotice] = useState(false);
-  const [driverArrived, setDriverArrived] = useState(false);
-  const [arriveSoundKey, setArriveSoundKey] = useState(0);
-  const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const noticeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const noticeCount = useRef(0);
 
-  useEffect(() => () => {
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-  }, []);
-
-  // Banner only when driver reaches pickup; show at most twice
-  useEffect(() => {
-    if (liveEtaMin !== 0 || phase !== 'matched' || noticeCount.current > 0) return;
-    setDriverArrived(true);
-
-    const showNotice = () => {
-      if (noticeCount.current >= 2) return;
-      noticeCount.current += 1;
-      setArrivedNotice(true);
-      setArriveSoundKey((n) => n + 1);
-      Vibration.vibrate(400);
-      if (noticeTimer.current) clearTimeout(noticeTimer.current);
-      noticeTimer.current = setTimeout(() => {
-        setArrivedNotice(false);
-        if (noticeCount.current < 2) {
-          noticeTimer.current = setTimeout(showNotice, 6000);
-        }
-      }, 4500);
-    };
-
-    showNotice();
-  }, [liveEtaMin, phase]);
 
   const load = useCallback(async () => {
     const { pickup, drop } = getRideDraft();
@@ -151,6 +124,13 @@ export function RideQuoteScreen() {
     try {
       const next = await authenticated((token) => fetchRideQuote(token, pickup, drop));
       setQuote(next);
+      setFleet(null);
+      // Fares are on screen; now place vehicles on real roads in the background.
+      void snapNearbyToRoads(pickup).then((rows) => {
+        if (getRideDraft().pickup === pickup) setFleet(rows);
+      });
+      // A new quote has new prices; the old coupon preview no longer applies.
+      setCoupon(null);
     } catch (err) {
       setError(errorMessage(err));
     } finally {
@@ -160,18 +140,18 @@ export function RideQuoteScreen() {
 
   useEffect(() => {
     void load();
-  }, [load, draftTick]);
+  }, [load]);
 
   // After quote loads, frame the full pickup → drop trip on the map
   useEffect(() => {
-    if (!quote || phase !== 'quote') return;
+    if (!quote) return;
     const t1 = setTimeout(() => mapRef.current?.fitRoute(), 200);
     const t2 = setTimeout(() => mapRef.current?.fitRoute(), 700);
     return () => {
       clearTimeout(t1);
       clearTimeout(t2);
     };
-  }, [quote, phase]);
+  }, [quote]);
 
   function chooseVehicle(next: Vehicle) {
     setVehicle(next);
@@ -179,50 +159,42 @@ export function RideQuoteScreen() {
   }
 
   async function book() {
-    if (!quote || booking || phase !== 'quote') return;
+    if (!quote || booking) return;
     const { pickupLabel: pLabel, dropLabel: dLabel } = getRideDraft();
     setBooking(true);
-    setPhase('searching');
     setError('');
-    setDriverArrived(false);
-    setArrivedNotice(false);
-    setLiveEtaMin(null);
-    setRideOtp(null);
-    noticeCount.current = 0;
-    if (noticeTimer.current) clearTimeout(noticeTimer.current);
-    setRideDraft({ vehicle });
-    mapRef.current?.startSearchRadar();
 
-    // Fire booking in background; stay on this screen for search → match UX
-    void authenticated((token) =>
-      requestRide(token, pLabel || 'Current location', dLabel || 'Drop', vehicle),
-    )
-      .then((ride) => {
-        setRideId(ride.id);
-        if (ride.start_otp) setRideOtp(String(ride.start_otp));
-      })
-      .catch((err) => setError(errorMessage(err)));
-
-    if (searchTimer.current) clearTimeout(searchTimer.current);
-    searchTimer.current = setTimeout(() => {
-      const driver = DUMMY_DRIVERS[vehicle];
-      // Assigned vehicle starts 2–3 km away and heads toward pickup
-      const rad = (48 * Math.PI) / 180;
-      const distKm = driver.distKm;
-      const cosLat = Math.cos((quote.pickup.lat * Math.PI) / 180);
-      const driverPos = {
-        lat: quote.pickup.lat + (distKm / 111.32) * Math.cos(rad),
-        lng: quote.pickup.lng + (distKm / (111.32 * Math.max(cosLat, 0.2))) * Math.sin(rad),
-      };
-      mapRef.current?.stopSearchRadar();
-      setLiveEtaMin(driver.etaMin);
-      mapRef.current?.showApproachingDriver(driverPos, driver.etaMin, distKm, vehicle);
-      setRideOtp((prev) => prev || String(Math.floor(1000 + Math.random() * 9000)));
-      setPhase('matched');
+    // Book first, so a bad coupon or expired fare stops here instead of after the search.
+    const couponOk = coupon?.prices[vehicle].ok ? coupon.code : null;
+    let ride;
+    try {
+      ride = await authenticated((token) => requestRide(
+        token,
+        pLabel || 'Current location',
+        dLabel || 'Drop',
+        vehicle,
+        quote.quoteId
+          ? {
+            quoteId: quote.quoteId,
+            couponCode: couponOk,
+            paymentMethod: payMethod.toLowerCase() as PaymentMethod,
+            pickupCoords: quote.pickup,
+            dropCoords: quote.drop,
+          }
+          : undefined,
+      ));
+    } catch (err) {
       setBooking(false);
-      setTimeout(() => mapRef.current?.frameApproachingDriver(), 300);
-      setTimeout(() => mapRef.current?.frameApproachingDriver(), 800);
-    }, 4500);
+      setError(errorMessage(err));
+      if (err instanceof ApiError && err.status === 410) void load(); // fare expired: get a fresh one
+      if (err instanceof ApiError && err.status === 422) setCoupon(null); // coupon no longer valid
+      return;
+    }
+    setRideDraft({ vehicle });
+    // Hand the booked ride to the next screen so it shows instantly (no second request first).
+    rememberBookedRide(ride);
+    // Live ride screen: follows the real ride (searching → driver → trip → pay → rate).
+    router.replace({ pathname: '/ride/[id]', params: { id: ride.id } });
   }
 
   function editPickup() {
@@ -239,34 +211,15 @@ export function RideQuoteScreen() {
     });
   }
 
-  function swapPoints() {
-    const current = getRideDraft();
-    if (!current.pickup || !current.drop) return;
-    setRideDraft({
-      pickupLabel: current.dropLabel,
-      dropLabel: current.pickupLabel,
-      pickup: current.drop,
-      drop: current.pickup,
-    });
-    setDraftTick((n) => n + 1);
-  }
-
   const selected = quote?.quotes[vehicle];
-  const other: Vehicle = vehicle === 'bike' ? 'auto' : 'bike';
+  const couponPrice = coupon?.prices[vehicle];
+  /** What the rider pays for the selected vehicle (after coupon). */
+  const payable = couponPrice?.ok ? couponPrice.payableInr : selected?.fareInr;
   const pickupLabel = draft.pickupLabel || 'Current location';
   const dropLabel = draft.dropLabel || 'Drop';
-  const etaMin = selected
-    ? Math.max(2, Math.min(8, Math.round(selected.durationMin * 0.22) || 3))
-    : 3;
-  const selectedTitle = vehicle === 'bike' ? 'Bike Direct' : 'Auto';
-  const otherTitle = other === 'bike' ? 'Bike' : 'Auto';
-  const matchedDriver = DUMMY_DRIVERS[vehicle];
-  const searching = phase === 'searching';
-  const matched = phase === 'matched';
 
   return (
     <View style={styles.root}>
-      <ArriveSound playKey={arriveSoundKey} />
       <View style={styles.mapLayer}>
         {quote ? (
           <RouteMap
@@ -274,14 +227,15 @@ export function RideQuoteScreen() {
             pickup={quote.pickup}
             drop={quote.drop}
             route={quote.geometry.coordinates}
-            nearby={quote.nearbyVehicles}
+            nearby={fleet ?? quote.nearbyVehicles}
             vehicle={vehicle}
             pickupLabel={pickupLabel}
             dropLabel={dropLabel}
             bottomPadRatio={0.62}
-            onEditPickup={phase === 'quote' ? editPickup : undefined}
-            onEditDrop={phase === 'quote' ? editDrop : undefined}
-            onApproachEta={setLiveEtaMin}
+            onEditPickup={editPickup}
+            onEditDrop={editDrop}
+            onPickupCenteredChange={setPickupCentered}
+            onFleetEta={setFleetEta}
           />
         ) : (
           <View style={styles.mapPlaceholder}>
@@ -290,45 +244,22 @@ export function RideQuoteScreen() {
         )}
       </View>
 
-      {arrivedNotice ? (
-        <View style={[styles.fakeNotif, { top: insets.top + 8 }]} pointerEvents="none">
-          <View style={styles.fakeNotifIcon}>
-            <Ionicons name="notifications" size={18} color="#FFFFFF" />
-          </View>
-          <View style={{ flex: 1 }}>
-            <Text style={styles.fakeNotifTitle}>Driver has arrived</Text>
-            <Text style={styles.fakeNotifBody}>
-              {DUMMY_DRIVERS[vehicle].name} is at your pickup location
-            </Text>
-          </View>
-        </View>
-      ) : null}
-
       <View
-        style={[styles.mapChrome, { top: insets.top + (arrivedNotice ? 78 : 10) }]}
+        style={[styles.mapChrome, { top: insets.top + 10 }]}
         pointerEvents="box-none"
       >
         <Pressable
           accessibilityRole="button"
           accessibilityLabel="Go back"
           onPress={() => {
-            if (searching) return;
-            if (matched && rideId) {
-              router.replace(`/ride/${rideId}`);
-              return;
-            }
-            if (matched) {
-              setPhase('quote');
-              return;
-            }
             if (router.canGoBack()) router.back();
             else router.replace('/(tabs)');
           }}
-          style={({ pressed }) => [styles.roundBtn, pressed && styles.dim, searching && styles.disabled]}
+          style={({ pressed }) => [styles.roundBtn, pressed && styles.dim]}
         >
           <Ionicons name="arrow-back" size={18} color="#111827" />
         </Pressable>
-        {!searching ? (
+        {(
           <View style={styles.mapActions}>
             <Pressable
               accessibilityRole="button"
@@ -338,108 +269,20 @@ export function RideQuoteScreen() {
             >
               <Ionicons name="navigate-outline" size={16} color="#111827" />
             </Pressable>
-            <Pressable
+            {!pickupCentered && <Pressable
               accessibilityRole="button"
               accessibilityLabel="Go to my location"
               onPress={() => mapRef.current?.goToPickup()}
               style={({ pressed }) => [styles.roundBtn, pressed && styles.dim]}
             >
-              <Ionicons name="locate-outline" size={18} color="#111827" />
-            </Pressable>
+              <MyLocationIcon />
+            </Pressable>}
           </View>
-        ) : (
-          <View />
         )}
       </View>
 
       <View style={[styles.sheet, { paddingBottom: Math.max(insets.bottom, 14) }]}>
-        {matched ? (
-          <>
-            <View style={styles.handle} />
-            <Text style={styles.matchedBadge}>
-              {driverArrived ? 'Driver has arrived' : 'Driver on the way'}
-            </Text>
-            <View style={styles.driverRow}>
-              <Image
-                source={{ uri: matchedDriver.photo }}
-                style={styles.driverPhoto}
-              />
-              <View style={styles.driverCopy}>
-                <Text style={styles.driverName}>{matchedDriver.name}</Text>
-                <Text style={styles.driverMeta}>
-                  ★ {matchedDriver.rating} · {matchedDriver.trips} trips
-                </Text>
-                <Text style={styles.driverVehicle}>
-                  {matchedDriver.vehicle} · {matchedDriver.plate}
-                </Text>
-              </View>
-              <View style={styles.etaBlock}>
-                {driverArrived ? (
-                  <>
-                    <Text style={styles.etaBig}>—</Text>
-                    <Text style={styles.etaUnit}>Arrived</Text>
-                  </>
-                ) : (
-                  <>
-                    <Text style={styles.etaBig}>{liveEtaMin ?? matchedDriver.etaMin}</Text>
-                    <Text style={styles.etaUnit}>mins away</Text>
-                  </>
-                )}
-              </View>
-            </View>
-            <View style={styles.matchedVehicleRow}>
-              <Image
-                source={
-                  vehicle === 'bike'
-                    ? require('@/assets/images/fleet/bike-3d.png')
-                    : require('@/assets/images/fleet/auto-3d.png')
-                }
-                style={styles.matchedVehicleImg}
-                resizeMode="contain"
-              />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.matchedVehicleTitle}>
-                  {vehicle === 'bike' ? 'Bike' : 'Auto'}{' '}
-                  {driverArrived ? 'at pickup' : 'coming'}
-                </Text>
-                <Text style={styles.matchedVehicleSub}>
-                  {driverArrived
-                    ? `At ${pickupLabel}`
-                    : `${liveEtaMin ?? matchedDriver.etaMin} mins away · to ${pickupLabel}`}
-                </Text>
-              </View>
-              <Text style={styles.matchedFare}>₹{selected?.fareInr ?? '—'}</Text>
-            </View>
-            {rideOtp ? (
-              <View style={styles.otpCard}>
-                <Text style={styles.otpLabel}>Share this OTP with your driver</Text>
-                <Text style={styles.otpCode}>{rideOtp}</Text>
-                <Text style={styles.otpHint}>Start the ride only after the driver enters this code</Text>
-              </View>
-            ) : null}
-            {error ? <Text style={styles.errorInline}>{error}</Text> : null}
-            <Pressable
-              accessibilityRole="button"
-              onPress={() => {
-                if (rideId) router.replace(`/ride/${rideId}`);
-                else router.replace('/(tabs)');
-              }}
-              style={({ pressed }) => [styles.trackBtn, pressed && styles.dim]}
-            >
-              <Text style={styles.trackBtnText}>Track ride</Text>
-            </Pressable>
-          </>
-        ) : searching ? (
-          <>
-            <View style={styles.handle} />
-            <View style={styles.searchingSheet}>
-              <Text style={styles.searchingSheetTitle}>Searching for drivers</Text>
-              <Text style={styles.searchingSheetSub}>
-                {vehicle === 'bike' ? 'Bike' : 'Auto'} · {payMethod} · ₹{selected?.fareInr ?? '—'}
-              </Text>
-            </View>
-          </>
-        ) : loading ? (
+        {loading ? (
           <View style={styles.sheetLoading}>
             <ActivityIndicator color={G.primary} />
             <Text style={styles.sheetHint}>Finding best route & fares…</Text>
@@ -455,184 +298,156 @@ export function RideQuoteScreen() {
           <>
             <View style={styles.handle} />
 
-            {/* Bike | Auto toggle — exact mock layout */}
-            <View style={styles.toggleTrack}>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: vehicle === 'bike' }}
-                onPress={() => chooseVehicle('bike')}
-                style={[styles.toggleBtn, vehicle === 'bike' && styles.toggleBtnOn]}
-              >
-                <Image
-                  source={require('@/assets/images/fleet/bike-3d.png')}
-                  style={styles.toggleBikeIcon}
-                  resizeMode="contain"
-                />
-                <Text style={[styles.toggleLabel, vehicle === 'bike' && styles.toggleLabelOn]}>
-                  Bike
+            <View style={styles.quoteWrap}>
+              <View style={styles.quoteHead}>
+                <Text style={[styles.quoteTitle, { fontSize: fs(20) }]} accessibilityRole="header">
+                  Choose your ride
                 </Text>
-              </Pressable>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityState={{ selected: vehicle === 'auto' }}
-                onPress={() => chooseVehicle('auto')}
-                style={[styles.toggleBtn, vehicle === 'auto' && styles.toggleBtnOn]}
-              >
-                <Image
-                  source={require('@/assets/images/fleet/auto-3d.png')}
-                  style={styles.toggleAutoIcon}
-                  resizeMode="contain"
-                />
-                <Text style={[styles.toggleLabel, vehicle === 'auto' && styles.toggleLabelOn]}>
-                  Auto
+                <Text style={[styles.quoteTrip, { fontSize: fs(13) }]}>
+                  {quote.distanceKm.toFixed(1)} km · {quote.durationMin} min
                 </Text>
-              </Pressable>
-            </View>
+              </View>
 
-            {/* Fare: big selected + alt */}
-            <View style={styles.fareBlock}>
-              <View style={styles.fareSelected}>
-                <View style={styles.priceLine}>
-                  <Text style={styles.price}>₹{selected.fareInr}</Text>
-                  <Sparkles />
+              <View style={styles.rideList}>
+                {VEHICLES.map((v) => {
+                  const q = quote.quotes[v.id];
+                  const on = vehicle === v.id;
+                  const eta = fleetEta[v.id] ?? etaFor(q.durationMin);
+                  const drop = clock(new Date(now + (eta + q.durationMin) * 60_000));
+                  const cp = coupon?.prices[v.id];
+                  const price = cp?.ok ? cp.payableInr : q.fareInr;
+                  return (
+                    <Pressable
+                      key={v.id}
+                      accessibilityRole="radio"
+                      accessibilityState={{ checked: on }}
+                      accessibilityLabel={`${v.name}, ${v.seats}, ${eta} min away, ₹${price}${cp?.ok ? `, was ₹${q.fareInr}` : ''}, drop ${drop}`}
+                      onPress={() => chooseVehicle(v.id)}
+                      style={({ pressed }) => [styles.rideCard, on && styles.rideCardOn, pressed && styles.dim]}
+                    >
+                      <View style={[styles.rideTile, { width: tile, height: Math.round(tile * 0.82), backgroundColor: v.tint }]}>
+                        <Image source={v.img} resizeMode="contain" style={styles.rideImg} />
+                      </View>
+                      <View style={styles.rideCopy}>
+                        <Text style={[styles.rideName, { fontSize: fs(16) }]} numberOfLines={1}>{v.name}</Text>
+                        <Text style={[styles.rideMeta, { fontSize: fs(13) }]} numberOfLines={1}>
+                          {v.seats} · {eta} min{narrow ? '' : ' away'}
+                        </Text>
+                      </View>
+                      <View style={styles.ridePriceCol}>
+                        <View style={styles.priceLineRow}>
+                          {cp?.ok ? (
+                            <Text style={[styles.ridePriceOld, { fontSize: fs(13) }]}>₹{q.fareInr}</Text>
+                          ) : null}
+                          <Text style={[styles.ridePrice, { fontSize: fs(19) }, cp?.ok && styles.ridePriceDeal]}>₹{price}</Text>
+                        </View>
+                        <Text style={[styles.rideDrop, { fontSize: fs(12) }]} numberOfLines={1}>Drop {drop}</Text>
+                      </View>
+                    </Pressable>
+                  );
+                })}
+              </View>
+
+              <View style={styles.payBlock}>
+                <Text style={[styles.payLabel, { fontSize: fs(13) }]}>Payment method</Text>
+                <View style={styles.payRowInline} accessibilityRole="radiogroup">
+                  {PAY_OPTIONS.map((opt) => {
+                    const on = payMethod === opt;
+                    return (
+                      <Pressable
+                        key={opt}
+                        accessibilityRole="radio"
+                        accessibilityLabel={`Pay by ${opt}`}
+                        accessibilityState={{ checked: on }}
+                        onPress={() => setPayMethod(opt)}
+                        style={({ pressed }) => [styles.payChip, on && styles.payChipOn, pressed && styles.dim]}
+                      >
+                        <PayIcon kind={opt} size={narrow ? 20 : 22} />
+                        <Text style={[styles.payChipText, on && styles.payChipTextOn]}>{opt}</Text>
+                      </Pressable>
+                    );
+                  })}
                 </View>
-                <Text style={styles.fareTitle}>{selectedTitle}</Text>
               </View>
-              <View style={styles.vDivider} />
-              <Pressable
-                accessibilityRole="button"
-                onPress={() => chooseVehicle(other)}
-                style={styles.fareOther}
-              >
-                <Text style={styles.otherName}>{otherTitle}</Text>
-                <Text style={styles.otherPrice}>₹{quote.quotes[other].fareInr}</Text>
-              </Pressable>
-            </View>
 
-            {/* Distance | Duration | ETA */}
-            <View style={styles.metaRow}>
-              <View style={styles.metaItem}>
-                <Ionicons name="git-branch-outline" size={15} color={G.soft} />
-                <Text style={styles.metaText}>{quote.distanceKm.toFixed(1)} km</Text>
-              </View>
-              <View style={styles.metaPipe} />
-              <View style={styles.metaItem}>
-                <Ionicons name="time-outline" size={15} color={G.soft} />
-                <Text style={styles.metaText}>{quote.durationMin} min</Text>
-              </View>
-              <View style={styles.metaPipe} />
-              <View style={styles.etaChip}>
-                <Image
-                  source={
-                    vehicle === 'bike'
-                      ? require('@/assets/images/fleet/bike-3d.png')
-                      : require('@/assets/images/fleet/auto-3d.png')
-                  }
-                  style={styles.etaVehicleIcon}
-                  resizeMode="contain"
-                />
-                <Text style={styles.etaChipText}>Arrives in {etaMin} min</Text>
-              </View>
-            </View>
-
-            {/* Pickup / Drop + swap */}
-            <View style={styles.pointsRow}>
-              <View style={styles.pointsLeft}>
-                <View style={styles.pointLine}>
-                  <View style={styles.greenRing}>
-                    <View style={styles.greenCore} />
-                  </View>
-                  <Pressable onPress={editPickup} style={styles.pointPress}>
-                    <Text style={styles.pointText} numberOfLines={1}>{pickupLabel}</Text>
+              {coupon ? (
+                <View style={styles.couponApplied}>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Coupon ${coupon.code} applied. Change coupon`}
+                    onPress={() => setCouponOpen(true)}
+                    style={({ pressed }) => [styles.couponAppliedTap, pressed && styles.dim]}
+                  >
+                    <View style={styles.couponIconOn}>
+                      <Ionicons name="pricetag" size={14} color="#FFFFFF" />
+                    </View>
+                    <View style={styles.flexCopy}>
+                      <Text style={styles.couponAppliedCode} numberOfLines={1}>{coupon.code} applied</Text>
+                      <Text
+                        style={[styles.couponAppliedSub, !couponPrice?.ok && styles.couponAppliedWarn]}
+                        numberOfLines={1}
+                      >
+                        {couponPrice?.ok ? `You save ₹${couponPrice.discountInr}` : couponPrice?.reason}
+                      </Text>
+                    </View>
+                  </Pressable>
+                  <Pressable
+                    accessibilityRole="button"
+                    accessibilityLabel={`Remove coupon ${coupon.code}`}
+                    onPress={() => setCoupon(null)}
+                    hitSlop={6}
+                    style={({ pressed }) => [styles.couponRemove, pressed && styles.dim]}
+                  >
+                    <Text style={styles.couponRemoveText}>Remove</Text>
                   </Pressable>
                 </View>
-                <View style={styles.dashRow}>
-                  <DashedLine />
-                </View>
-                <View style={styles.pointLine}>
-                  <Ionicons name="location-sharp" size={22} color={G.red} />
-                  <Pressable onPress={editDrop} style={styles.pointPress}>
-                    <Text style={styles.pointText} numberOfLines={1}>{dropLabel}</Text>
-                  </Pressable>
-                </View>
-              </View>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel="Swap pickup and drop"
-                onPress={swapPoints}
-                style={({ pressed }) => [styles.swap, pressed && styles.dim]}
-              >
-                <Ionicons name="swap-vertical" size={18} color="#4B5563" />
-              </Pressable>
+              ) : (
+                <Pressable
+                  accessibilityRole="button"
+                  accessibilityLabel="Apply coupon"
+                  disabled={!quote.quoteId}
+                  onPress={() => setCouponOpen(true)}
+                  style={({ pressed }) => [styles.couponBar, !quote.quoteId && styles.disabled, pressed && styles.dim]}
+                >
+                  <Ionicons name="pricetag-outline" size={16} color={Q.goldInk} />
+                  <Text style={styles.couponBarText}>
+                    {quote.quoteId ? 'Apply coupon' : 'Coupons unavailable right now'}
+                  </Text>
+                  <Ionicons name="chevron-forward" size={16} color={Q.goldInk} />
+                </Pressable>
+              )}
+
+              {error ? <Text style={styles.errorInline}>{error}</Text> : null}
+
+              <SwipeToBook
+                label={`book ${vehicle === 'bike' ? 'Bike' : 'Auto'} · ₹${payable}`}
+                disabled={booking}
+                loading={booking}
+                onSwipeComplete={() => { void book(); }}
+              />
             </View>
-
-            {/* Payment + coupon */}
-            <View style={styles.extrasRow}>
-              <Pressable
-                style={styles.pill}
-                accessibilityRole="button"
-                accessibilityLabel="Choose payment method"
-                onPress={() => setPayOpen(true)}
-              >
-                <PayIcon kind={payMethod} size={22} />
-                <Text style={styles.pillText}>{payMethod}</Text>
-                <Ionicons name="chevron-down" size={14} color="#9CA3AF" />
-              </Pressable>
-              <Pressable style={[styles.pill, styles.pillGrow]} accessibilityRole="button">
-                <Ionicons name="ticket" size={16} color={G.yellow} />
-                <Text style={[styles.pillText, styles.pillGrowText]}>Apply coupon</Text>
-                <Ionicons name="chevron-forward" size={14} color="#9CA3AF" />
-              </Pressable>
-            </View>
-
-            {error ? <Text style={styles.errorInline}>{error}</Text> : null}
-
-            <SwipeToBook
-              label={vehicle === 'bike' ? 'Book Bike' : 'Book Auto'}
-              iconSource={
-                vehicle === 'auto'
-                  ? require('@/assets/images/fleet/auto-3d.png')
-                  : require('@/assets/images/fleet/bike-3d.png')
-              }
-              disabled={booking}
-              loading={booking}
-              onSwipeComplete={() => { void book(); }}
-            />
           </>
         ) : null}
       </View>
 
-      <Modal
-        visible={payOpen}
-        transparent
-        animationType="fade"
-        onRequestClose={() => setPayOpen(false)}
-      >
-        <Pressable style={styles.payBackdrop} onPress={() => setPayOpen(false)}>
-          <Pressable style={styles.paySheet} onPress={(e) => e.stopPropagation()}>
-            <Text style={styles.payTitle}>Payment method</Text>
-            {PAY_OPTIONS.map((opt) => {
-              const on = payMethod === opt;
-              return (
-                <Pressable
-                  key={opt}
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: on }}
-                  onPress={() => {
-                    setPayMethod(opt);
-                    setPayOpen(false);
-                  }}
-                  style={[styles.payRow, on && styles.payRowOn]}
-                >
-                  <PayIcon kind={opt} size={28} />
-                  <Text style={styles.payRowText}>{opt}</Text>
-                  {on ? <Ionicons name="checkmark-circle" size={20} color={color.brand} /> : null}
-                </Pressable>
-              );
-            })}
-          </Pressable>
-        </Pressable>
-      </Modal>
+      {quote?.quoteId ? (
+        <CouponSheet
+          visible={couponOpen}
+          quoteId={quote.quoteId}
+          vehicle={vehicle}
+          appliedCode={coupon?.code ?? null}
+          onClose={() => setCouponOpen(false)}
+          onApplied={(next) => {
+            setCoupon(next);
+            setCouponOpen(false);
+            // Coupon only works on the other vehicle: switch to it so the saving shows.
+            if (!next.prices[vehicle].ok) {
+              const other: Vehicle = vehicle === 'bike' ? 'auto' : 'bike';
+              if (next.prices[other].ok) chooseVehicle(other);
+            }
+          }}
+        />
+      ) : null}
     </View>
   );
 }
@@ -973,6 +788,93 @@ const styles = StyleSheet.create({
     fontWeight: '600',
     color: '#374151',
   },
+
+  quoteWrap: { width: '100%', maxWidth: 560, alignSelf: 'center', gap: 14 },
+  quoteHead: { flexDirection: 'row', alignItems: 'baseline', justifyContent: 'space-between', gap: 8 },
+  quoteTitle: { color: Q.ink, fontWeight: '800', letterSpacing: -0.2, flexShrink: 1 },
+  quoteTrip: { color: Q.muted, fontWeight: '600' },
+  rideList: { gap: 10 },
+  rideCard: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 12,
+    paddingVertical: 10,
+    paddingLeft: 10,
+    paddingRight: 14,
+    borderRadius: 18,
+    borderWidth: 2,
+    borderColor: Q.line,
+    backgroundColor: '#FFFFFF',
+  },
+  rideCardOn: {
+    borderColor: Q.greenBright,
+    backgroundColor: Q.selectedBg,
+    shadowColor: Q.greenBright,
+    shadowOpacity: 0.18,
+    shadowRadius: 6,
+    shadowOffset: { width: 0, height: 0 },
+  },
+  rideTile: { borderRadius: 14, alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  rideImg: { width: '88%', height: '88%' },
+  rideCopy: { flex: 1, minWidth: 0, gap: 2 },
+  rideName: { color: Q.ink, fontWeight: '800' },
+  rideMeta: { color: Q.muted, fontWeight: '600' },
+  ridePriceCol: { alignItems: 'flex-end', gap: 2 },
+  ridePrice: { color: Q.ink, fontWeight: '800' },
+  rideDrop: { color: Q.muted, fontWeight: '600' },
+  payBlock: { gap: 8 },
+  payLabel: { color: Q.muted, fontWeight: '700' },
+  payRowInline: { flexDirection: 'row', gap: 8 },
+  payChip: {
+    flex: 1,
+    flexDirection: 'row',
+    gap: 6,
+    minHeight: 46,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Q.line,
+    backgroundColor: '#FFFFFF',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  payChipOn: { borderColor: Q.ink, backgroundColor: Q.ink },
+  payChipText: { color: Q.ink, fontSize: 14, fontWeight: '700' },
+  payChipTextOn: { color: '#FFFFFF' },
+  couponBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    minHeight: 46,
+    paddingHorizontal: 14,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: color.amber,
+    backgroundColor: Q.goldTint,
+  },
+  couponBarText: { flex: 1, color: Q.goldInk, fontSize: 14, fontWeight: '700' },
+  couponApplied: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    minHeight: 52,
+    paddingLeft: 12,
+    paddingRight: 4,
+    borderRadius: 12,
+    borderWidth: 1.5,
+    borderColor: Q.greenBright,
+    backgroundColor: Q.selectedBg,
+  },
+  couponAppliedTap: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center', gap: 10, paddingVertical: 6 },
+  couponIconOn: { width: 26, height: 26, borderRadius: 8, backgroundColor: Q.green, alignItems: 'center', justifyContent: 'center' },
+  flexCopy: { flex: 1, minWidth: 0 },
+  couponAppliedCode: { color: Q.ink, fontSize: 14, fontWeight: '800', letterSpacing: 0.3 },
+  couponAppliedSub: { color: Q.green, fontSize: 12, fontWeight: '700' },
+  couponAppliedWarn: { color: Q.goldInk },
+  couponRemove: { minWidth: 44, minHeight: 44, paddingHorizontal: 10, alignItems: 'center', justifyContent: 'center' },
+  couponRemoveText: { color: '#9F3030', fontSize: 13, fontWeight: '800' },
+  priceLineRow: { flexDirection: 'row', alignItems: 'baseline', gap: 6 },
+  ridePriceOld: { color: Q.muted, fontWeight: '600', textDecorationLine: 'line-through' },
+  ridePriceDeal: { color: Q.green },
 
   errorText: { fontSize: 14, fontWeight: '600', color: '#B91C1C', textAlign: 'center' },
   errorInline: { fontSize: 12, fontWeight: '600', color: '#B91C1C', marginBottom: 8 },

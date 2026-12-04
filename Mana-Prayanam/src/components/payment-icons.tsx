@@ -1,132 +1,50 @@
+import { Ionicons } from '@expo/vector-icons';
 import { StyleSheet, Text, View } from 'react-native';
-import { color } from '@/theme/brand';
 
 export type PayIconKind = 'Cash' | 'UPI' | 'Card';
 
-/** Brand-colored payment marks using app green + amber. */
-export function PayIcon({ kind, size = 22 }: { kind: PayIconKind; size?: number }) {
+const TILE = {
+  Cash: { bg: '#E8F6EE', fg: '#12803D' },
+  Card: { bg: '#E8EEF8', fg: '#2B4C8C' },
+  UPI: { bg: '#FFF1E3', fg: '#16241B' },
+} as const;
+
+/**
+ * Payment method mark in a small rounded tile.
+ * Cash = banknote, Card = card, UPI = the arrow mark + "UPI" wordmark.
+ */
+export function PayIcon({ kind, size = 24 }: { kind: PayIconKind; size?: number }) {
+  const tile = TILE[kind];
+  const box = { width: size, height: size, borderRadius: Math.round(size * 0.28), backgroundColor: tile.bg };
+
   if (kind === 'UPI') {
+    const t = Math.max(3, Math.round(size * 0.17)); // triangle size
     return (
-      <View style={[styles.box, { width: size, height: size }]}>
-        <View style={styles.upiBars}>
-          <View style={[styles.upiBar, { backgroundColor: color.brand, height: size * 0.55 }]} />
-          <View style={[styles.upiBar, { backgroundColor: color.amber, height: size * 0.7 }]} />
-          <View style={[styles.upiBar, { backgroundColor: '#E87722', height: size * 0.45 }]} />
+      <View style={[styles.tile, box]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+        <View style={styles.upiArrows}>
+          <View style={[styles.tri, { borderTopWidth: t, borderBottomWidth: t, borderLeftWidth: t * 1.25, borderLeftColor: '#12803D' }]} />
+          <View style={[styles.tri, { marginLeft: -t * 0.45, borderTopWidth: t, borderBottomWidth: t, borderLeftWidth: t * 1.25, borderLeftColor: '#E87722' }]} />
         </View>
-        <Text style={[styles.upiText, { fontSize: Math.max(7, size * 0.28) }]}>UPI</Text>
+        <Text style={[styles.upiText, { fontSize: Math.max(6, Math.round(size * 0.27)), color: tile.fg }]}>UPI</Text>
       </View>
     );
   }
 
-  if (kind === 'Card') {
-    return (
-      <View
-        style={[
-          styles.card,
-          {
-            width: size * 1.25,
-            height: size * 0.85,
-            borderRadius: size * 0.12,
-          },
-        ]}
-      >
-        <View style={[styles.cardStripe, { top: size * 0.2, height: size * 0.18 }]} />
-        <View style={[styles.cardChip, { width: size * 0.28, height: size * 0.16, bottom: size * 0.14 }]} />
-        <View style={[styles.cardDot, { width: size * 0.12, height: size * 0.12, right: size * 0.12 }]} />
-      </View>
-    );
-  }
-
-  // Cash
   return (
-    <View
-      style={[
-        styles.cash,
-        {
-          width: size * 1.15,
-          height: size * 0.78,
-          borderRadius: size * 0.1,
-        },
-      ]}
-    >
-      <View style={[styles.cashInner, { borderRadius: size * 0.06 }]}>
-        <View
-          style={[
-            styles.cashCoin,
-            {
-              width: size * 0.38,
-              height: size * 0.38,
-              borderRadius: size * 0.19,
-            },
-          ]}
-        />
-      </View>
+    <View style={[styles.tile, box]} accessibilityElementsHidden importantForAccessibility="no-hide-descendants">
+      <Ionicons name={kind === 'Cash' ? 'cash-outline' : 'card-outline'} size={Math.round(size * 0.66)} color={tile.fg} />
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  box: {
-    alignItems: 'center',
-    justifyContent: 'center',
-    gap: 1,
+  tile: { alignItems: 'center', justifyContent: 'center', overflow: 'hidden' },
+  upiArrows: { flexDirection: 'row', alignItems: 'center', marginBottom: 1 },
+  tri: {
+    width: 0,
+    height: 0,
+    borderTopColor: 'transparent',
+    borderBottomColor: 'transparent',
   },
-  upiBars: {
-    flexDirection: 'row',
-    alignItems: 'flex-end',
-    gap: 2,
-    height: '70%',
-  },
-  upiBar: {
-    width: 4,
-    borderRadius: 1,
-    transform: [{ skewX: '-12deg' }],
-  },
-  upiText: {
-    fontWeight: '800',
-    color: color.ink,
-    letterSpacing: 0.3,
-    lineHeight: 10,
-  },
-  card: {
-    backgroundColor: color.brand,
-    overflow: 'hidden',
-    justifyContent: 'flex-end',
-    paddingHorizontal: 3,
-  },
-  cardStripe: {
-    position: 'absolute',
-    left: 0,
-    right: 0,
-    backgroundColor: color.amber,
-  },
-  cardChip: {
-    backgroundColor: '#E8F6EE',
-    borderRadius: 2,
-    marginBottom: 2,
-  },
-  cardDot: {
-    position: 'absolute',
-    top: 3,
-    backgroundColor: color.amberTint,
-    borderRadius: 99,
-  },
-  cash: {
-    backgroundColor: color.brand,
-    alignItems: 'center',
-    justifyContent: 'center',
-    padding: 2,
-  },
-  cashInner: {
-    flex: 1,
-    alignSelf: 'stretch',
-    backgroundColor: color.tint,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  cashCoin: {
-    backgroundColor: color.amber,
-    borderWidth: 2,
-    borderColor: color.brand,
-  },
+  upiText: { fontWeight: '900', letterSpacing: 0.3, lineHeight: undefined },
 });

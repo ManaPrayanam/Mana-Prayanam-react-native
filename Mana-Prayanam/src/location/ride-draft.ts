@@ -12,6 +12,8 @@ export type RideDraft = {
   pickup: MapCoords | null;
   drop: MapCoords | null;
   vehicle: RideVehicle | null;
+  /** True when the rider chose pickup on the map (home stops following GPS). */
+  pickupPinned: boolean;
 };
 
 let draft: RideDraft = {
@@ -20,6 +22,7 @@ let draft: RideDraft = {
   pickup: null,
   drop: null,
   vehicle: null,
+  pickupPinned: false,
 };
 
 const listeners = new Set<Listener>();
@@ -49,6 +52,7 @@ export function setRideDraft(next: Partial<RideDraft>) {
     pickup: next.pickup !== undefined ? next.pickup : draft.pickup,
     drop: next.drop !== undefined ? next.drop : draft.drop,
     vehicle: next.vehicle !== undefined ? next.vehicle : draft.vehicle,
+    pickupPinned: next.pickupPinned !== undefined ? next.pickupPinned : draft.pickupPinned,
   };
   emit();
 }
@@ -60,6 +64,7 @@ export function clearRideDraft() {
     pickup: null,
     drop: null,
     vehicle: null,
+    pickupPinned: false,
   };
   emit();
 }

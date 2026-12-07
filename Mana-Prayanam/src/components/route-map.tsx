@@ -395,8 +395,12 @@ try {
       if (best === null || km < best) best = km;
     });
     if (best === null) return null;
-    // ~1 min to start + city speed (bikes ~18 km/h, autos ~14 km/h on short hops)
-    return Math.max(2, Math.round(1 + best * (kind === 'auto' ? 4.3 : 3.3) + (kind === 'auto' ? 1 : 0)));
+    // Roads wind ~35% more than a straight line; bikes ~20 km/h, autos ~16 km/h in town,
+    // plus ~30 s to set off. Recomputed every second from where the vehicles are NOW, so the
+    // "X min" goes up and down as they drive toward or away from the pickup (like Uber).
+    const roadKm = best * 1.35;
+    const perKm = kind === 'auto' ? 3.75 : 3;
+    return Math.max(1, Math.ceil(0.5 + roadKm * perKm));
   }
   let etaBubble = null;
   let lastEtaKey = '';
@@ -513,9 +517,9 @@ try {
       m.marker.setLngLat(p.ll);
       turnTo(m, p.bearing);
     });
-    // Refresh "X min" every ~2 s from wherever the nearest vehicle is now.
+    // Refresh "X min" every second from wherever the nearest vehicle is now.
     etaTick += 1;
-    if (etaTick % 20 === 0) updateEtaBubble();
+    if (etaTick % Math.max(1, Math.round(1000 / TICK_MS)) === 0) updateEtaBubble();
   }
   function startFleetMotion() {
     if (fleetTimer || !movers.length) return;

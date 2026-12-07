@@ -93,7 +93,7 @@ export function RideQuoteScreen() {
   // Clock for the "Drop 6:42 pm" estimates; refreshed every 30 s.
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 30_000);
+    const t = setInterval(() => setNow(Date.now()), 15_000);
     return () => clearInterval(t);
   }, []);
   const draft = getRideDraft();

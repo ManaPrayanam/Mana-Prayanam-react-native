@@ -13,10 +13,8 @@ import NativeWebView from 'react-native-webview';
 import type { MapCoords } from '@/api/geocode';
 import type { NearbyVehicle } from '@/api/rides';
 import {
-  AUTO_FACES_RIGHT,
   AUTO_MARKER_DATA_URI,
   AUTO_MARKER_SIZE,
-  BIKE_FACES_RIGHT,
   BIKE_MARKER_DATA_URI,
   BIKE_MARKER_SIZE,
 } from '@/components/vehicle-marker-data';
@@ -122,7 +120,7 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
 }
 .tag .edit svg{width:11px;height:11px}
 .fleet-wrap{width:52px;height:52px;display:flex;align-items:center;justify-content:center;background:transparent;transition:opacity .7s ease}
-.fleet{object-fit:contain;background:transparent;border:0;border-radius:0;transform-origin:50% 50%;transition:transform .3s ease;filter:drop-shadow(0 4px 3px rgba(0,0,0,.28))}
+.fleet{object-fit:contain;background:transparent;border:0;border-radius:0;transform-origin:50% 50%;transition:transform .45s ease;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35))}
 .eta-bubble{
   background:#fff;color:#16241B;border-radius:10px;padding:6px 10px;
   font:800 14px -apple-system,BlinkMacSystemFont,sans-serif;white-space:nowrap;
@@ -133,8 +131,8 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
   background:transparent;
 }
 .driver-wrap img{
-  width:52px;height:48px;object-fit:contain;display:block;
-  transition:transform .3s ease;filter:drop-shadow(0 4px 3px rgba(0,0,0,.3));
+  object-fit:contain;display:block;transform-origin:50% 50%;
+  transition:transform .45s ease;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35));
 }
 /* No 'position' on marker roots: MapLibre makes them absolute; overriding it shifts markers. */
 .radar-wrap{width:160px;height:160px;pointer-events:none}
@@ -170,16 +168,22 @@ const route = ${JSON.stringify(line)};
 const nearby = ${JSON.stringify(nearby)};
 const icons = { bike: ${JSON.stringify(bikeIcon)}, auto: ${JSON.stringify(autoIcon)} };
 const iconSize = ${JSON.stringify({ bike: BIKE_MARKER_SIZE, auto: AUTO_MARKER_SIZE })};
-const facesRight = ${JSON.stringify({ bike: BIKE_FACES_RIGHT, auto: AUTO_FACES_RIGHT })};
 /**
- * Vehicles stay upright (like Uber); only mirror so they face the way they drive.
- * Heading west (bearing 180–360) → face left, otherwise face right.
+ * Top-down vehicles (drawn pointing north) are turned to the road's compass bearing, like
+ * Uber / Rapido. The angle is unwrapped so a turn from 350° to 10° goes the short way
+ * (the CSS transition then animates the turn smoothly at corners).
  */
-function faceFor(kind, bearing) {
-  const b = ((bearing % 360) + 360) % 360;
-  const west = b > 180 && b < 360;
-  const flip = facesRight[kind] ? west : !west;
-  return flip ? 'scaleX(-1)' : 'scaleX(1)';
+function setHeading(img, bearing) {
+  if (typeof bearing !== 'number' || !isFinite(bearing)) return;
+  let target = bearing - (window.__map ? window.__map.getBearing() : 0);
+  if (typeof img.__rot === 'number') {
+    const diff = ((target - img.__rot) % 360 + 540) % 360 - 180;
+    if (Math.abs(diff) < 2) return;
+    target = img.__rot + diff;
+  }
+  img.__rot = target;
+  img.__bearing = bearing;
+  img.style.transform = 'rotate(' + target.toFixed(1) + 'deg)';
 }
 let currentVehicle = ${JSON.stringify(initialVehicle)};
 const pickupLabel = ${JSON.stringify(pickupLabel)};
@@ -250,14 +254,14 @@ try {
 
   /**
    * Road-snapped nearby fleet. Marker art is top-down and points UP (north),
-   * so CSS rotate = the road's compass bearing (0 = north, 90 = east).
+   * so it is rotated to the road's compass bearing (0 = north, 90 = east).
    */
   function fleetFromNearby(list) {
     if (!list || !list.length) return [];
     return list.map((v, i) => {
       let bearing = typeof v.bearing === 'number' ? v.bearing : (i * 45);
       bearing = ((bearing % 360) + 360) % 360;
-      const angle = bearing; // compass bearing; used only to pick left/right facing
+      const angle = bearing; // compass bearing → marker rotation
       const kind = v.kind === 'auto' ? 'auto' : 'bike';
       const path = Array.isArray(v.path) && v.path.length >= 2 ? v.path : null;
       return { lng: v.lng, lat: v.lat, angle, kind, path };
@@ -359,9 +363,20 @@ try {
     fleetMarkers.forEach((m) => {
       m.getElement().style.display = m.__kind === currentVehicle ? 'flex' : 'none';
     });
-    if (driverImgEl) driverImgEl.src = icons[currentVehicle];
+    if (driverImgEl) {
+      driverImgEl.src = icons[currentVehicle];
+      driverImgEl.style.width = iconSize[currentVehicle].w + 'px';
+      driverImgEl.style.height = iconSize[currentVehicle].h + 'px';
+    }
     updateEtaBubble();
   };
+
+  // If the rider twists the map, keep every vehicle lying along its road.
+  map.on('rotate', () => {
+    document.querySelectorAll('.fleet, .driver-wrap img').forEach((img) => {
+      if (typeof img.__bearing === 'number') setHeading(img, img.__bearing);
+    });
+  });
 
   function kmBetween(a, b) {
     const toRad = (d) => d * Math.PI / 180;
@@ -450,7 +465,6 @@ try {
       dist: Math.min(startDist, total * 0.6),
       speed: base * (0.8 + Math.random() * 0.4),
       waitUntil: 0,
-      lastFace: null,
     };
   }
   function pointOnPath(m) {
@@ -466,13 +480,7 @@ try {
     return null;
   }
   function turnTo(m, bearing) {
-    // On a road running almost straight north/south keep the current facing (no flicker).
-    const sin = Math.sin(bearing * Math.PI / 180);
-    if (m.lastFace && Math.abs(sin) < 0.25) return;
-    const face = faceFor(m.marker.__kind, bearing);
-    if (face === m.lastFace) return;
-    m.lastFace = face;
-    m.img.style.transform = face;
+    setHeading(m.img, bearing);
   }
   let etaTick = 0;
   function tickFleet() {
@@ -488,7 +496,7 @@ try {
         m.speed = (m.marker.__kind === 'auto' ? 5 : 6.5) * (0.8 + Math.random() * 0.4);
         m.marker.__away = false;
         const p0 = pointOnPath(m);
-        if (p0) { m.marker.setLngLat(p0.ll); m.lastFace = null; turnTo(m, p0.bearing); }
+        if (p0) { m.marker.setLngLat(p0.ll); turnTo(m, p0.bearing); }
         el.style.opacity = '1';
         return;
       }
@@ -546,11 +554,10 @@ try {
     return Math.atan2((b[0] - a[0]) * k, b[1] - a[1]) * 180 / Math.PI;
   }
 
-  /** Driver marker stays upright; mirror it to face the way it is driving. */
+  /** Turn the driver's vehicle to point along the road it is driving on. */
   function faceAlong(img, from, to) {
-    const angle = bearingDeg(from, to);
-    if (Math.abs(Math.sin(angle * Math.PI / 180)) < 0.25 && img.style.transform) return;
-    img.style.transform = faceFor(currentVehicle, angle);
+    if (from[0] === to[0] && from[1] === to[1]) return;
+    setHeading(img, bearingDeg(from, to));
   }
 
   /** Frame vehicle origin + pickup ABOVE the sheet using jumpTo (fitBounds was failing). */
@@ -619,6 +626,9 @@ try {
     const img = document.createElement('img');
     img.alt = kind === 'auto' ? 'Auto' : 'Bike';
     img.src = icons[kind] || icons.bike;
+    const size = iconSize[kind] || iconSize.bike;
+    img.style.width = size.w + 'px';
+    img.style.height = size.h + 'px';
     wrap.appendChild(img);
     return { wrap: wrap, img: img };
   }
@@ -887,7 +897,7 @@ try {
       img.src = icons[spot.kind];
       img.style.width = iconSize[spot.kind].w + 'px';
       img.style.height = iconSize[spot.kind].h + 'px';
-      img.style.transform = faceFor(spot.kind, spot.angle);
+      setHeading(img, spot.angle);
       wrap.appendChild(img);
       wrap.style.display = spot.kind === currentVehicle ? 'flex' : 'none';
       fleetImgs.push(img);
@@ -1071,6 +1081,7 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
       const centerLng = (coords.lng + pickup.lng) / 2;
       const centerLat = (coords.lat + pickup.lat) / 2 - dLat * 0.28;
       const iconUri = kind === 'auto' ? AUTO_MARKER_DATA_URI : BIKE_MARKER_DATA_URI;
+      const iconPx = kind === 'auto' ? AUTO_MARKER_SIZE : BIKE_MARKER_SIZE;
 
       // Always inject fresh camera + visible marker from RN (WebView HTML can be stale)
       web.current?.injectJavaScript(
@@ -1096,7 +1107,7 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
               wrap.style.cssText = 'width:56px;height:56px;display:flex;align-items:center;justify-content:center;background:transparent;';
               var img = document.createElement('img');
               img.src = iconUri;
-              img.style.cssText = 'width:52px;height:48px;object-fit:contain;display:block;filter:drop-shadow(0 4px 3px rgba(0,0,0,.3));';
+              img.style.cssText = 'width:${iconPx.w}px;height:${iconPx.h}px;object-fit:contain;display:block;filter:drop-shadow(0 2px 2px rgba(0,0,0,.35));';
               wrap.appendChild(img);
               window.__originMk = new maplibregl.Marker({ element: wrap, anchor: 'center' }).setLngLat([lng, lat]).addTo(m);
             } catch (e) {}

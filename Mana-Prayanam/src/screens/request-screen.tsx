@@ -26,7 +26,7 @@ import {
   subscribeRideDestination,
   type RideVehicle,
 } from '@/location/ride-draft';
-import { loadRecentDrops, SAMPLE_DROPS, saveRecentDrop, type RecentDrop } from '@/location/recent-drops';
+import { fullDropLabel, loadRecentDrops, SAMPLE_DROPS, saveRecentDrop, type RecentDrop } from '@/location/recent-drops';
 import { peekLocation, warmLocation } from '@/location/warm-location';
 import { color } from '@/theme/brand';
 import { log } from '@/utils/log';
@@ -262,7 +262,9 @@ export function RequestScreen() {
     setRideDraft({
       pickupLabel: pinnedPickup || pickup || 'Current location',
       pickup: pickupCoords,
-      dropLabel: drop.title,
+      // Full address ("PVP Square Mall, MG Road, Labbipet, Vijayawada"), not just the name,
+      // so the fare, search and ride screens all show exactly where the rider is going.
+      dropLabel: fullDropLabel(drop),
       drop: drop.coords,
     });
     void saveRecentDrop(drop);

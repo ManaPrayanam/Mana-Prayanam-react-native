@@ -560,8 +560,9 @@ function TripCard({ details }: { details: RideDetails }) {
           <View style={styles.dotSquare} />
         </View>
         <View style={[styles.flex, { gap: 10 }]}>
-          <View><Text style={styles.label}>Pickup</Text><Text style={styles.place} numberOfLines={2}>{ride.pickup}</Text></View>
-          <View><Text style={styles.label}>Drop</Text><Text style={styles.place} numberOfLines={2}>{ride.destination}</Text></View>
+          {/* Full addresses (no cut-off) so the rider can check exactly where they're going. */}
+          <View><Text style={styles.label}>Pickup</Text><Text style={styles.place}>{ride.pickup}</Text></View>
+          <View><Text style={styles.label}>Drop</Text><Text style={styles.place}>{ride.destination}</Text></View>
         </View>
       </View>
       <View style={styles.divider} />

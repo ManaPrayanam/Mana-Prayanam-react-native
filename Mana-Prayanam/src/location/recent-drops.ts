@@ -16,6 +16,15 @@ export const SAMPLE_DROPS: RecentDrop[] = [
   { title: 'Kanaka Durga Temple', address: 'Indrakeeladri, Vijayawada', coords: { lat: 16.5152, lng: 80.6050 } },
 ];
 
+/** "Name, full address" for booking (skips the address if it is empty or repeats the name). */
+export function fullDropLabel(drop: RecentDrop) {
+  const title = drop.title.trim();
+  const address = drop.address.trim();
+  if (!address || address === title || address.startsWith(title)) return address || title;
+  if (title && title.includes(address)) return title;
+  return `${title}, ${address}`;
+}
+
 let cache: RecentDrop[] | null = null;
 // Web has no secure store; keep recents for this session only.
 const canStore = Platform.OS !== 'web';

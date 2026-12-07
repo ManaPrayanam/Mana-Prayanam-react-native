@@ -194,6 +194,8 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
       } else if (stage === 'assigned' || stage === 'arrived') {
         mapRef.current?.goToPickup();
       }
+      // Driver on the way / waiting: never show the green pickup→drop route.
+      if (stage === 'assigned' || stage === 'arrived') mapRef.current?.hideTripRoute();
       if (stage === 'trip') mapRef.current?.fitRoute();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

@@ -44,6 +44,7 @@ export type RouteMapHandle = {
     vehicleKind?: 'bike' | 'auto',
   ) => void;
   frameApproachingDriver: () => void;
+  hideTripRoute: () => void;
 };
 
 type Props = {
@@ -162,6 +163,11 @@ html,body,#map{margin:0;width:100%;height:100%;background:#e8eee9}
 </head><body><div id="map"></div>
 <script>
 const post = (payload) => window.ReactNativeWebView.postMessage(JSON.stringify(payload));
+/** Map problems are sent to the app, which prints them in the dev terminal (not shown to riders). */
+const mapLog = (text) => { try { post({ type: 'log', text: String(text).slice(0, 300) }); } catch (_) {} };
+window.addEventListener('error', (e) => mapLog('error: ' + (e && e.message)));
+const warn0 = console.warn.bind(console);
+console.warn = function() { mapLog('warn: ' + Array.prototype.join.call(arguments, ' ')); warn0.apply(console, arguments); };
 const pickup = ${JSON.stringify([pickup.lng, pickup.lat])};
 const drop = ${JSON.stringify([drop.lng, drop.lat])};
 const route = ${JSON.stringify(line)};
@@ -545,6 +551,9 @@ try {
     frameSearch();
   };
 
+  /** Driver assigned / arrived: the green pickup→drop route isn't shown until the trip starts. */
+  window.hideTripRoute = function() { setTripRouteVisible(false); };
+
   window.stopSearchRadar = function() {
     if (radarMarker) {
       try { radarMarker.remove(); } catch (_) {}
@@ -581,6 +590,7 @@ try {
         duration: typeof durationMs === 'number' ? durationMs : 1100,
         essential: true,
       });
+      mapLog('frame: driver+pickup, ' + Math.round(map.getContainer().clientHeight) + 'px tall');
       // If the animation didn't run (a paused/background WebView skips frames), jump there.
       const ms = typeof durationMs === 'number' ? durationMs : 1100;
       if (ms > 0) {
@@ -588,6 +598,7 @@ try {
           try {
             const view = map.getBounds();
             if (!view.contains(a) || !view.contains(b)) {
+              mapLog('frame: animation did not land, jumping');
               map.stop();
               map.fitBounds(bounds, {
                 padding: { top: pad.top + 40, left: 56, right: 56, bottom: pad.bottom + 24 },
@@ -913,6 +924,13 @@ try {
   };
 
   window.showApproachingDriver = function(lat, lng, etaMin, _distKm, vehicleKind) {
+    // Map still loading its style: run as soon as it can (adding the line would throw now).
+    if (!(map.style && map.style._loaded)) {
+      mapLog('approach: style not ready, waiting');
+      map.once('idle', function() { window.showApproachingDriver(lat, lng, etaMin, _distKm, vehicleKind); });
+      return;
+    }
+    mapLog('approach: start from ' + Number(lat).toFixed(5) + ',' + Number(lng).toFixed(5));
     window.stopSearchRadar();
     window.clearFleet();
     setTripRouteVisible(false);
@@ -1133,6 +1151,9 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
     stopSearchRadar() {
       web.current?.injectJavaScript('window.stopSearchRadar?.(); true;');
     },
+    hideTripRoute() {
+      web.current?.injectJavaScript('window.hideTripRoute?.(); true;');
+    },
     showApproachingDriver(coords, etaMin = 8, distKm = 2.5, vehicleKind?: 'bike' | 'auto') {
       const kind = vehicleKind === 'auto' ? 'auto' : 'bike';
       const dLat = Math.abs(coords.lat - pickup.lat);
@@ -1163,7 +1184,12 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
             if (window.showApproachingDriver) {
               window.showApproachingDriver(lat, lng, eta, ${distKm}, kind);
             }
-          } catch (e) {}
+          } catch (e) {
+            try { window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'log', text: 'approach failed: ' + (e && e.message) })); } catch (_) {}
+            setTimeout(function() {
+              try { window.showApproachingDriver && window.showApproachingDriver(lat, lng, eta, ${distKm}, kind); } catch (e2) {}
+            }, 800);
+          }
           function placeMarker() {
             var m = window.__map;
             if (!m || !window.maplibregl) return;
@@ -1254,6 +1280,7 @@ export const RouteMap = forwardRef<RouteMapHandle, Props>(function RouteMap(
             }
             if (message.type === 'editPickup') onEditPickup?.();
             if (message.type === 'editDrop') onEditDrop?.();
+            if (message.type === 'log' && __DEV__) console.log('[map]', message.text);
             if (message.type === 'approachEta') {
               // Only treat as arrived when map says arrived:true (at pickup)
               const mins =

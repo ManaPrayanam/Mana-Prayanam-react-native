@@ -42,6 +42,12 @@ const T = {
   warnTint: color.amberTint,
 };
 
+/** Labels that aren't a real address: "Current location", raw "16.51234, 80.62001", or empty. */
+function isPlaceholderLabel(label: string | undefined | null) {
+  const t = (label ?? '').trim();
+  return !t || /^current location$/i.test(t) || /^pickup$/i.test(t) || /^-?\d+(\.\d+)?\s*,\s*-?\d+(\.\d+)?$/.test(t);
+}
+
 function metresBetween(a: MapCoords, b: MapCoords) {
   const toRad = (d: number) => (d * Math.PI) / 180;
   const dLat = toRad(b.lat - a.lat);
@@ -60,8 +66,11 @@ export function ConfirmPickupScreen() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [center, setCenter] = useState<MapCoords | null>(booking?.pickup ?? null);
-  const [address, setAddress] = useState(booking?.pickupLabel ?? '');
-  const [geocoding, setGeocoding] = useState(false);
+  const needsAddress = !!booking && isPlaceholderLabel(booking.pickupLabel);
+  const [address, setAddress] = useState(needsAddress ? '' : (booking?.pickupLabel ?? ''));
+  // Home may not have finished looking up the GPS address (e.g. right after an app reload),
+  // so the pickup arrives as "Current location" / raw numbers: look the real address up here.
+  const [geocoding, setGeocoding] = useState(needsAddress);
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [hits, setHits] = useState<PlaceHit[]>([]);
@@ -80,6 +89,23 @@ export function ConfirmPickupScreen() {
     });
     return () => sub.remove();
   }, [bookedId]);
+
+  useEffect(() => {
+    if (!needsAddress || !booking) return;
+    const req = ++geocodeReq.current;
+    const fallback = booking.pickupLabel?.trim() || 'Current location';
+    const attempt = (n: number): Promise<string> =>
+      reverseGeocode(booking.pickup).catch((err) => {
+        if (n > 0) return new Promise<string>((r) => setTimeout(r, 1200)).then(() => attempt(n - 1));
+        throw err;
+      });
+    void attempt(1)
+      .then((label) => { if (req === geocodeReq.current) setAddress(label); })
+      .catch(() => { if (req === geocodeReq.current) setAddress(fallback); })
+      .finally(() => { if (req === geocodeReq.current) setGeocoding(false); });
+    // Once, for the pickup this screen opened with.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => () => {
     if (geocodeTimer.current) clearTimeout(geocodeTimer.current);

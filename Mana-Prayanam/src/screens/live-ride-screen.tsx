@@ -499,6 +499,14 @@ export function RideTicket({ details, approachMins, progress, arrived, waitLeft,
   useEffect(() => {
     Animated.timing(slide, { toValue: target, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
   }, [slide, target]);
+  // Once the vehicle is at the pickup the whole tear line (track + vehicle) has done its job:
+  // fade it out, then take it out of the sheet.
+  const [lineFade] = useState(() => new Animated.Value(arrived ? 0 : 1));
+  const [lineGone, setLineGone] = useState(!!arrived);
+  useEffect(() => {
+    Animated.timing(lineFade, { toValue: arrived ? 0 : 1, duration: arrived ? 900 : 250, delay: arrived ? 500 : 0, useNativeDriver: true })
+      .start(({ finished }) => { if (finished) setLineGone(!!arrived); });
+  }, [lineFade, arrived]);
 
   if (!driver) return null;
   const facesRight = kind === 'auto'; // the bike picture faces left: mirror it so it drives right
@@ -541,8 +549,9 @@ export function RideTicket({ details, approachMins, progress, arrived, waitLeft,
       </View>
 
       {/* Tear line: the vehicle rides along it to the pickup pin. */}
-      <View
-        style={styles.tkTear}
+      {lineGone && arrived ? null : (
+      <Animated.View
+        style={[styles.tkTear, { opacity: lineFade }]}
         onLayout={(e) => setTrackW(e.nativeEvent.layout.width - 40)}
         accessible
         accessibilityLabel={arrived ? `Your ${kind} has reached the pickup` : `Your ${kind} is on the way to the pickup`}
@@ -568,7 +577,9 @@ export function RideTicket({ details, approachMins, progress, arrived, waitLeft,
             />
           </Animated.View>
         </View>
-      </View>
+      </Animated.View>
+      )}
+      {lineGone && arrived ? <View style={{ height: 14 }} /> : null}
 
       {ride.startOtp ? (
         <View style={styles.codeRow}>

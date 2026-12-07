@@ -583,9 +583,21 @@ try {
     try {
       const bounds = new maplibregl.LngLatBounds(a, a);
       bounds.extend(b);
+      // Earlier easeTo calls leave a sticky map padding; MapLibre ADDS it to fitBounds padding,
+      // which on a phone overflows the screen ("cannot fit within canvas") and the camera never
+      // moves. Clear it, and keep our own padding inside the screen.
+      map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
+      const h = map.getContainer().clientHeight || 700;
+      const w = map.getContainer().clientWidth || 360;
       const pad = visiblePad();
+      const framePad = {
+        top: pad.top + 40,
+        left: Math.min(56, Math.round(w * 0.15)),
+        right: Math.min(56, Math.round(w * 0.15)),
+        bottom: Math.min(pad.bottom + 24, h - (pad.top + 40) - 140),
+      };
       map.fitBounds(bounds, {
-        padding: { top: pad.top + 40, left: 56, right: 56, bottom: pad.bottom + 24 },
+        padding: framePad,
         maxZoom: 16.6,
         duration: typeof durationMs === 'number' ? durationMs : 1100,
         essential: true,
@@ -600,8 +612,9 @@ try {
             if (!view.contains(a) || !view.contains(b)) {
               mapLog('frame: animation did not land, jumping');
               map.stop();
+              map.setPadding({ top: 0, bottom: 0, left: 0, right: 0 });
               map.fitBounds(bounds, {
-                padding: { top: pad.top + 40, left: 56, right: 56, bottom: pad.bottom + 24 },
+                padding: framePad,
                 maxZoom: 16.6,
                 duration: 0,
               });

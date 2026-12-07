@@ -115,6 +115,8 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
   const [testArrivedAt, setTestArrivedAt] = useState<number | null>(null);
   /** Live minutes for the assigned vehicle to reach the pickup (from the map's drive). */
   const [approachMins, setApproachMins] = useState<number | null>(null);
+  /** Longest ETA seen for this approach: progress along the ticket = 1 − now / longest. */
+  const [approachTotal, setApproachTotal] = useState<number | null>(null);
   const approachStartedFor = useRef(0);
   const details = withTestDriver(serverDetails, now, testArrivedAt);
   const stage = stageOf(details);
@@ -312,6 +314,7 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
             onReady={() => setMapReady((n) => n + 1)}
             onApproachEta={(mins) => {
               setApproachMins(mins);
+              if (mins != null) setApproachTotal((t) => (t == null || mins > t ? mins : t));
               // The test driver's vehicle reached the pickup on the map: show "Your auto is here".
               if (mins === 0 && details.simulated) setTestArrivedAt((t) => t ?? Date.now());
             }}
@@ -383,6 +386,7 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
               <RideTicket
                 details={details}
                 approachMins={approachMins}
+                progress={approachMins != null && approachTotal ? 1 - approachMins / approachTotal : 0.08}
                 compact={height < 700 || width < 360}
                 onShare={shareTrip}
                 onMore={() => rideOptions()}
@@ -391,28 +395,16 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
           ) : null}
 
           {stage === 'arrived' && driver ? (
-            <>
-              <View style={styles.rowBetween}>
-                <Text style={styles.h1} accessibilityRole="header">Meet your driver</Text>
-                <View style={styles.waitChip}>
-                  <Ionicons name="timer-outline" size={15} color={T.goldInk} />
-                  <Text style={styles.waitText}>{waitLeft > 0 ? `Free wait ${mmss(waitLeft)}` : 'Free wait over'}</Text>
-                </View>
-              </View>
-              {ride.startOtp ? (
-                <View style={styles.otpBig}>
-                  <Text style={styles.otpBigTitle}>Tell this OTP to your driver</Text>
-                  <View style={styles.otpDigitsRow} accessible accessibilityLabel={`Ride OTP ${ride.startOtp.split('').join(' ')}`}>
-                    {ride.startOtp.split('').map((d, i) => <Text key={i} style={styles.otpBigDigit}>{d}</Text>)}
-                  </View>
-                  <Text style={styles.otpHint}>The ride starts only after the driver enters this code.</Text>
-                </View>
-              ) : null}
-              <DriverCard details={details} kind={kind} compact />
-              {driver.phone ? (
-                <PrimaryButton icon="call" label={`Call ${firstName(driver.name)}`} onPress={() => { void Linking.openURL(`tel:${driver.phone}`); }} />
-              ) : null}
-            </>
+            <RideTicket
+              details={details}
+              approachMins={0}
+              progress={1}
+              arrived
+              waitLeft={waitLeft}
+              compact={height < 700 || width < 360}
+              onShare={shareTrip}
+              onMore={() => rideOptions()}
+            />
           ) : null}
 
           {stage === 'trip' ? (
@@ -463,65 +455,107 @@ function shortPlace(text: string) {
 
 // ---------- Pieces ----------
 
-/** Driver-assigned sheet: a ride ticket (ETA, tear line, ride code tiles, driver and plate). */
-export function RideTicket({ details, approachMins, compact, onShare, onMore }: {
+/** Driver-assigned / arrived sheet: the whole sheet is one ride ticket. */
+export function RideTicket({ details, approachMins, progress, arrived, waitLeft, compact, onShare, onMore }: {
   details: RideDetails;
   approachMins: number | null;
+  /** 0 → just accepted, 1 → at the pickup. Moves the vehicle along the ticket's tear line. */
+  progress: number;
+  arrived?: boolean;
+  /** Seconds of free waiting left once the driver has arrived. */
+  waitLeft?: number;
   /** Short screens: slightly smaller type and tiles so the map stays visible. */
   compact?: boolean;
   onShare: () => void;
   onMore: () => void;
 }) {
   const { ride, driver, vehicle } = details;
-  if (!driver) return null;
   const kind: 'auto' | 'bike' = ride.vehicleType === 'bike' ? 'bike' : 'auto';
-  const kindName = kind;
   const payLabel = ride.paymentMethod === 'cash' ? 'Cash' : ride.paymentMethod === 'upi' ? 'UPI' : null;
   const amount = ride.payableInr ?? ride.fareInr;
-  const shareTrip = onShare;
-  const rideOptions = onMore;
+
+  // The vehicle drives along the tear line toward the pickup pin at its right end.
+  const [trackW, setTrackW] = useState(0);
+  const [slide] = useState(() => new Animated.Value(0));
+  const carW = compact ? 44 : 50;
+  const pinSpace = arrived ? 0 : 26;
+  const target = Math.max(0, (trackW - carW - pinSpace) * Math.min(1, Math.max(0, progress)));
+  useEffect(() => {
+    Animated.timing(slide, { toValue: target, duration: 900, easing: Easing.out(Easing.cubic), useNativeDriver: true }).start();
+  }, [slide, target]);
+
+  if (!driver) return null;
+  const facesRight = kind === 'auto'; // the bike picture faces left: mirror it so it drives right
+
   return (
     <>
-    {/* Ride ticket: ETA on top, tear line, ride code tiles, then the driver and plate. */}
-    <View style={styles.ticket}>
-      <View style={styles.ticketTop}>
+      <View style={[styles.tkTop, arrived && styles.tkTopArrived]}>
         <View style={styles.flex}>
-          <Text style={styles.ticketEyebrow} numberOfLines={1}>
-            {approachMins === 0
-              ? `Your ${kindName} is almost here`
-              : compact ? 'Arrives in' : `Your ${kindName} arrives in`}
+          <Text style={[styles.ticketEyebrow, arrived && styles.onGreenSoft]} numberOfLines={1}>
+            {arrived ? `Meet at ${shortPlace(ride.pickup)}` : compact ? 'Arrives in' : `Your ${kind} arrives in`}
           </Text>
-          <Text style={[styles.ticketEta, compact && { fontSize: 24 }]} accessibilityRole="header">
-            {approachMins != null && approachMins > 0 ? `${approachMins} min` : `${firstName(driver.name)} is coming`}
+          <Text
+            style={[styles.ticketEta, compact && { fontSize: 24 }, arrived && styles.onGreen, arrived && { fontSize: compact ? 20 : 23, lineHeight: compact ? 25 : 28 }]}
+            accessibilityRole="header"
+            numberOfLines={arrived ? 2 : 1}
+          >
+            {arrived
+              ? `Your ${kind} is here`
+              : approachMins != null && approachMins > 0 ? `${approachMins} min` : `${firstName(driver.name)} is coming`}
           </Text>
-          <Text style={styles.ticketMeet} numberOfLines={1}>
-            Meet at {shortPlace(ride.pickup)}
-          </Text>
+          {arrived ? (
+            <View style={styles.tkWait}>
+              <Ionicons name="timer-outline" size={14} color="#FFFFFF" />
+              <Text style={styles.tkWaitText}>
+                {waitLeft && waitLeft > 0 ? `Free wait ${mmss(waitLeft)}` : 'Free wait over'}
+              </Text>
+            </View>
+          ) : (
+            <Text style={styles.ticketMeet} numberOfLines={1}>Meet at {shortPlace(ride.pickup)}</Text>
+          )}
         </View>
-        <View style={styles.ticketVehicleCol}>
-          <View style={[styles.ticketVehicle, { backgroundColor: kind === 'auto' ? T.goldTint : T.greenTint }]}>
-            <Image source={IMG[kind]} style={styles.ticketVehicleImg} resizeMode="contain" />
-          </View>
-          {/* The plate sits under the vehicle, like on the real one. */}
-          {vehicle ? (
+        {vehicle ? (
+          <View style={styles.tkPlateCol}>
             <Text style={[styles.plateBadge, compact && { fontSize: 12 }]} accessibilityLabel={`Number plate ${vehicle.registration}`}>
               {formatPlate(vehicle.registration)}
             </Text>
-          ) : null}
-        </View>
+            <Text style={[styles.plateModel, arrived && styles.onGreenSoft]} numberOfLines={1}>{vehicle.make} {vehicle.model}</Text>
+          </View>
+        ) : null}
       </View>
 
-      <View style={styles.tear} pointerEvents="none">
-        <View style={[styles.notch, styles.notchLeft]} />
-        <View style={styles.tearLine} />
-        <View style={[styles.notch, styles.notchRight]} />
+      {/* Tear line: the vehicle rides along it to the pickup pin. */}
+      <View
+        style={styles.tkTear}
+        onLayout={(e) => setTrackW(e.nativeEvent.layout.width - 40)}
+        accessible
+        accessibilityLabel={arrived ? `Your ${kind} has reached the pickup` : `Your ${kind} is on the way to the pickup`}
+      >
+        <View style={[styles.tkNotch, styles.tkNotchLeft]} />
+        <View style={[styles.tkNotch, styles.tkNotchRight]} />
+        <View style={styles.tkTrack}>
+          <View style={styles.tkDash} />
+          <Animated.View style={[styles.tkDone, { width: Animated.add(slide, carW / 2) }]} />
+          {!arrived ? (
+            <View style={styles.tkPin}><View style={styles.tkPinDot} /></View>
+          ) : null}
+          <Animated.View style={[styles.tkCar, { width: carW, transform: [{ translateX: slide }] }]}>
+            <Image
+              source={IMG[kind]}
+              style={[{ width: carW, height: carW * 0.86 }, !facesRight && { transform: [{ scaleX: -1 }] }]}
+              resizeMode="contain"
+            />
+          </Animated.View>
+        </View>
       </View>
 
       {ride.startOtp ? (
         <View style={styles.codeRow}>
           <View style={styles.flex}>
             <Text style={styles.codeLabel}>Ride code</Text>
-            <Text style={styles.codeHint} numberOfLines={1}>{compact ? 'At pickup' : 'Say it at pickup'}</Text>
+            <Text style={styles.codeHint} numberOfLines={1}>
+              {arrived ? 'Tell it to start the ride' : compact ? 'At pickup' : 'Say it at pickup'}
+            </Text>
           </View>
           <View
             style={styles.codeTiles}
@@ -543,41 +577,40 @@ export function RideTicket({ details, approachMins, compact, onShare, onMore }: 
             ★ {driver.ratingAvg != null ? driver.ratingAvg.toFixed(1) : 'New'}
             {driver.completedRides ? ` · ${driver.completedRides.toLocaleString('en-IN')} rides` : ''}
           </Text>
-          {vehicle ? <Text style={styles.plateModel} numberOfLines={1}>{vehicle.make} {vehicle.model}</Text> : null}
         </View>
+        <Image source={IMG[kind]} style={styles.tkDriverVehicle} resizeMode="contain" />
       </View>
-    </View>
 
-    <View style={styles.ticketActions}>
-      <TicketAction
-        icon="call"
-        label="Call"
-        tone="green"
-        disabled={!driver.phone}
-        onPress={() => { if (driver.phone) void Linking.openURL(`tel:${driver.phone}`); }}
-      />
-      <TicketAction
-        icon="chatbubble-ellipses"
-        label="Message"
-        tone="green"
-        disabled={!driver.phone}
-        onPress={() => { if (driver.phone) void Linking.openURL(`sms:${driver.phone}`); }}
-      />
-      <TicketAction icon="share-social" label="Share" tone="gold" onPress={shareTrip} />
-      <TicketAction icon="ellipsis-horizontal" label="More" tone="grey" onPress={() => rideOptions()} />
-    </View>
-
-    {payLabel ? (
-      <View style={styles.ticketPayRow}>
-        <Ionicons name={ride.paymentMethod === 'cash' ? 'cash-outline' : 'phone-portrait-outline'} size={16} color={T.green} />
-        <Text style={styles.ticketPayText}>
-          Pay {payLabel.toLowerCase() === 'upi' ? 'by UPI' : 'in cash'}{amount != null ? ` · ₹${amount}` : ''}
-        </Text>
-        {ride.couponCode && ride.discountInr > 0 ? (
-          <Text style={styles.couponBadge}>{ride.couponCode} −₹{ride.discountInr}</Text>
-        ) : null}
+      <View style={styles.ticketActions}>
+        <TicketAction
+          icon="call"
+          label="Call"
+          tone="green"
+          disabled={!driver.phone}
+          onPress={() => { if (driver.phone) void Linking.openURL(`tel:${driver.phone}`); }}
+        />
+        <TicketAction
+          icon="chatbubble-ellipses"
+          label="Message"
+          tone="green"
+          disabled={!driver.phone}
+          onPress={() => { if (driver.phone) void Linking.openURL(`sms:${driver.phone}`); }}
+        />
+        <TicketAction icon="share-social" label="Share" tone="gold" onPress={onShare} />
+        <TicketAction icon="ellipsis-horizontal" label="More" tone="grey" onPress={onMore} />
       </View>
-    ) : null}
+
+      {payLabel ? (
+        <View style={styles.ticketPayRow}>
+          <Ionicons name={ride.paymentMethod === 'cash' ? 'cash-outline' : 'phone-portrait-outline'} size={16} color={T.green} />
+          <Text style={styles.ticketPayText}>
+            Pay {payLabel === 'UPI' ? 'by UPI' : 'in cash'}{amount != null ? ` · ₹${amount}` : ''}
+          </Text>
+          {ride.couponCode && ride.discountInr > 0 ? (
+            <Text style={styles.couponBadge}>{ride.couponCode} −₹{ride.discountInr}</Text>
+          ) : null}
+        </View>
+      ) : null}
     </>
   );
 }
@@ -1050,6 +1083,24 @@ const styles = StyleSheet.create({
   driverName: { color: T.ink, fontSize: 15, fontWeight: '800' },
   plate: { backgroundColor: T.plate, borderWidth: 1.5, borderColor: T.ink, color: T.ink, fontSize: 12, fontWeight: '800', letterSpacing: 0.8, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6, overflow: 'hidden' },
 
+  tkTop: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 14, paddingVertical: 12, borderRadius: 18 },
+  tkTopArrived: { backgroundColor: T.greenBright },
+  onGreen: { color: '#FFFFFF' },
+  onGreenSoft: { color: '#DDF2E5' },
+  tkWait: { alignSelf: 'flex-start', flexDirection: 'row', alignItems: 'center', gap: 5, marginTop: 4, paddingHorizontal: 8, paddingVertical: 3, borderRadius: 8, backgroundColor: 'rgba(255,255,255,0.18)' },
+  tkWaitText: { color: '#FFFFFF', fontSize: 12, fontWeight: '700', fontVariant: ['tabular-nums'] },
+  tkPlateCol: { alignItems: 'flex-end', gap: 4 },
+  tkTear: { marginHorizontal: -20, marginVertical: -4, paddingHorizontal: 20, height: 46, justifyContent: 'center' },
+  tkNotch: { position: 'absolute', top: 14, width: 18, height: 18, borderRadius: 9, backgroundColor: '#E3E8E4' },
+  tkNotchLeft: { left: -9 },
+  tkNotchRight: { right: -9 },
+  tkTrack: { height: 46, justifyContent: 'center' },
+  tkDash: { position: 'absolute', left: 0, right: 0, top: 22, borderTopWidth: 2, borderStyle: 'dashed', borderColor: '#CFDDD3' },
+  tkDone: { position: 'absolute', left: 0, top: 22, height: 3, borderRadius: 2, backgroundColor: T.greenBright },
+  tkPin: { position: 'absolute', right: 0, top: 12, width: 22, height: 22, borderRadius: 11, backgroundColor: T.greenBright, borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', ...shadow },
+  tkPinDot: { width: 6, height: 6, borderRadius: 2, backgroundColor: '#FFFFFF' },
+  tkCar: { position: 'absolute', left: 0, bottom: 20 },
+  tkDriverVehicle: { width: 44, height: 38 },
   ticket: { borderRadius: 20, backgroundColor: T.greenSoft, borderWidth: 1, borderColor: '#DCEFE3', overflow: 'hidden' },
   ticketTop: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 12 },
   ticketEyebrow: { color: T.muted, fontSize: 13, fontWeight: '600' },
@@ -1063,13 +1114,13 @@ const styles = StyleSheet.create({
   notch: { position: 'absolute', top: 0, width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DCEFE3' },
   notchLeft: { left: -9 },
   notchRight: { right: -9 },
-  codeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 },
+  codeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 4 },
   codeLabel: { color: T.ink, fontSize: 15, fontWeight: '800' },
   codeHint: { color: T.muted, fontSize: 12, fontWeight: '600', marginTop: 1 },
   codeTiles: { flexDirection: 'row', gap: 6 },
   codeTile: { width: 38, height: 46, borderRadius: 11, backgroundColor: T.ink, alignItems: 'center', justifyContent: 'center' },
   codeDigit: { color: '#F4BC2C', fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'] },
-  ticketDriver: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginBottom: 10, padding: 10, borderRadius: 14, backgroundColor: '#FFFFFF' },
+  ticketDriver: { flexDirection: 'row', alignItems: 'center', gap: 10, padding: 10, borderRadius: 16, backgroundColor: '#F4F7F5' },
   ticketAvatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: T.greenBright, alignItems: 'center', justifyContent: 'center' },
   ticketAvatarText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
   ticketName: { color: T.ink, fontSize: 15, fontWeight: '800' },

@@ -86,10 +86,16 @@ const mmss = (sec: number) => `${String(Math.floor(sec / 60)).padStart(2, '0')}:
 const initials = (name?: string | null) => (name ?? '').trim().split(/\s+/).filter(Boolean)
   .map((p, i, all) => (i === 0 || i === all.length - 1 ? p[0] : '')).join('').toUpperCase().slice(0, 2);
 const firstName = (name?: string | null) => (name ?? '').trim().split(/\s+/)[0] || 'driver';
+/** "AP16TC7710" → "AP16 TC 7710", like the plate on the vehicle. */
+function formatPlate(reg: string) {
+  const r = reg.replace(/\s+/g, '').toUpperCase();
+  const m = r.match(/^([A-Z]{2}\d{1,2})([A-Z]{1,3})(\d{1,4})$/);
+  return m ? `${m[1]} ${m[2]} ${m[3]}` : reg;
+}
 
 export function LiveRideScreen({ rideId }: { rideId: string }) {
   const insets = useSafeAreaInsets();
-  const { height } = useWindowDimensions();
+  const { height, width } = useWindowDimensions();
   const { authenticated } = useSession();
   const mapRef = useRef<RouteMapHandle>(null);
   // Just booked on this phone? Start from the booking response, then keep it fresh by polling.
@@ -257,10 +263,9 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
     );
   }
 
-  const { ride, driver, vehicle } = details;
+  const { ride, driver } = details;
   const kind: 'auto' | 'bike' = ride.vehicleType === 'bike' ? 'bike' : 'auto';
   const kindName = kind === 'bike' ? 'bike' : 'auto';
-  const payLabel = ride.paymentMethod === 'cash' ? 'Cash' : ride.paymentMethod === 'upi' ? 'UPI' : null;
   const amount = ride.payableInr ?? ride.fareInr;
 
   if (stage === 'pay') return <PayStage details={details} busy={busy} error={error} onPay={(m) => act((t) => payRide(t, rideId, m))} />;
@@ -375,103 +380,13 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
 
           {stage === 'assigned' && driver ? (
             <>
-              <Text style={styles.pickupTitle} accessibilityRole="header">
-                {approachMins != null && approachMins > 0
-                  ? `Pick-up in ${approachMins} min`
-                  : `${firstName(driver.name)} is on the way`}
-              </Text>
-
-              {ride.startOtp ? (
-                <View style={styles.pinBar} accessible accessibilityLabel={`Your PIN ${ride.startOtp.split('').join(' ')}. Tell it to your driver to start the ride.`}>
-                  <Ionicons name="keypad" size={20} color="#FFFFFF" />
-                  <Text style={styles.pinBarLabel}>Your PIN</Text>
-                  <Ionicons name="information-circle-outline" size={18} color="#DDF2E5" />
-                  <View style={styles.flex} />
-                  <Text style={styles.pinBarCode}>{ride.startOtp}</Text>
-                </View>
-              ) : null}
-
-              <View style={styles.detailsCard}>
-                <View style={styles.flex}>
-                  <Text style={styles.detailsLabel}>{kind === 'bike' ? 'Bike' : 'Auto'} details</Text>
-                  <Text style={styles.detailsTitle} numberOfLines={2}>
-                    Meet at the pickup point for {shortPlace(ride.pickup)}
-                  </Text>
-                  {payLabel ? (
-                    <View style={styles.payChip}>
-                      <Ionicons name={ride.paymentMethod === 'cash' ? 'cash-outline' : 'phone-portrait-outline'} size={14} color={T.green} />
-                      <Text style={styles.payChipText}>{payLabel}{amount != null ? ` · ₹${amount}` : ''}</Text>
-                    </View>
-                  ) : null}
-                </View>
-                <Pressable
-                  accessibilityRole="button"
-                  accessibilityLabel="More ride options"
-                  onPress={() => rideOptions()}
-                  style={({ pressed }) => [styles.moreBtn, pressed && styles.dim]}
-                >
-                  <Ionicons name="ellipsis-horizontal" size={20} color={T.ink} />
-                </Pressable>
-              </View>
-
-              <View style={styles.driverBox}>
-                <View style={styles.driverTop}>
-                  <View>
-                    <View style={styles.avatarRow}>
-                      <View style={styles.avatarLg}>
-                        <Text style={styles.avatarLgText}>{initials(driver.name)}</Text>
-                      </View>
-                      <Image source={IMG[kind]} style={styles.avatarVehicleImg} resizeMode="contain" />
-                    </View>
-                    <Text style={styles.ratingPill}>
-                      ☆ {driver.ratingAvg != null ? driver.ratingAvg.toFixed(2) : 'New'}
-                    </Text>
-                    <Text style={styles.driverUpper} numberOfLines={1}>{driver.name.toUpperCase()}</Text>
-                  </View>
-                  <View style={styles.vehicleCol}>
-                    {vehicle ? <Text style={styles.plateBig}>{vehicle.registration}</Text> : null}
-                    {vehicle ? (
-                      <Text style={styles.vehicleName} numberOfLines={1}>
-                        {kind === 'auto' ? 'Green ' : ''}{vehicle.make} {vehicle.model}
-                      </Text>
-                    ) : null}
-                    {driver.ratingAvg != null && driver.ratingAvg >= 4.8 ? (
-                      <Text style={styles.topRated}>Top-rated driver</Text>
-                    ) : null}
-                  </View>
-                </View>
-                <View style={styles.driverActions}>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Message driver"
-                    accessibilityState={{ disabled: !driver.phone }}
-                    disabled={!driver.phone}
-                    onPress={() => { if (driver.phone) void Linking.openURL(`sms:${driver.phone}`); }}
-                    style={({ pressed }) => [styles.msgBtn, !driver.phone && styles.disabled, pressed && styles.dim]}
-                  >
-                    <Ionicons name="chatbox" size={18} color={T.ink} />
-                    <Text style={styles.msgText}>Message</Text>
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="Call driver"
-                    accessibilityState={{ disabled: !driver.phone }}
-                    disabled={!driver.phone}
-                    onPress={() => { if (driver.phone) void Linking.openURL(`tel:${driver.phone}`); }}
-                    style={({ pressed }) => [styles.iconSq, !driver.phone && styles.disabled, pressed && styles.dim]}
-                  >
-                    <Ionicons name="call" size={20} color={T.ink} />
-                  </Pressable>
-                  <Pressable
-                    accessibilityRole="button"
-                    accessibilityLabel="More driver options"
-                    onPress={() => rideOptions()}
-                    style={({ pressed }) => [styles.iconSq, pressed && styles.dim]}
-                  >
-                    <Ionicons name="ellipsis-horizontal" size={20} color={T.ink} />
-                  </Pressable>
-                </View>
-              </View>
+              <RideTicket
+                details={details}
+                approachMins={approachMins}
+                compact={height < 700 || width < 360}
+                onShare={shareTrip}
+                onMore={() => rideOptions()}
+              />
             </>
           ) : null}
 
@@ -547,6 +462,151 @@ function shortPlace(text: string) {
 }
 
 // ---------- Pieces ----------
+
+/** Driver-assigned sheet: a ride ticket (ETA, tear line, ride code tiles, driver and plate). */
+export function RideTicket({ details, approachMins, compact, onShare, onMore }: {
+  details: RideDetails;
+  approachMins: number | null;
+  /** Short screens: slightly smaller type and tiles so the map stays visible. */
+  compact?: boolean;
+  onShare: () => void;
+  onMore: () => void;
+}) {
+  const { ride, driver, vehicle } = details;
+  if (!driver) return null;
+  const kind: 'auto' | 'bike' = ride.vehicleType === 'bike' ? 'bike' : 'auto';
+  const kindName = kind;
+  const payLabel = ride.paymentMethod === 'cash' ? 'Cash' : ride.paymentMethod === 'upi' ? 'UPI' : null;
+  const amount = ride.payableInr ?? ride.fareInr;
+  const shareTrip = onShare;
+  const rideOptions = onMore;
+  return (
+    <>
+    {/* Ride ticket: ETA on top, tear line, ride code tiles, then the driver and plate. */}
+    <View style={styles.ticket}>
+      <View style={styles.ticketTop}>
+        <View style={styles.flex}>
+          <Text style={styles.ticketEyebrow} numberOfLines={1}>
+            {approachMins === 0
+              ? `Your ${kindName} is almost here`
+              : compact ? 'Arrives in' : `Your ${kindName} arrives in`}
+          </Text>
+          <Text style={[styles.ticketEta, compact && { fontSize: 24 }]} accessibilityRole="header">
+            {approachMins != null && approachMins > 0 ? `${approachMins} min` : `${firstName(driver.name)} is coming`}
+          </Text>
+          <Text style={styles.ticketMeet} numberOfLines={1}>
+            Meet at {shortPlace(ride.pickup)}
+          </Text>
+        </View>
+        <View style={styles.ticketVehicleCol}>
+          <View style={[styles.ticketVehicle, { backgroundColor: kind === 'auto' ? T.goldTint : T.greenTint }]}>
+            <Image source={IMG[kind]} style={styles.ticketVehicleImg} resizeMode="contain" />
+          </View>
+          {/* The plate sits under the vehicle, like on the real one. */}
+          {vehicle ? (
+            <Text style={[styles.plateBadge, compact && { fontSize: 12 }]} accessibilityLabel={`Number plate ${vehicle.registration}`}>
+              {formatPlate(vehicle.registration)}
+            </Text>
+          ) : null}
+        </View>
+      </View>
+
+      <View style={styles.tear} pointerEvents="none">
+        <View style={[styles.notch, styles.notchLeft]} />
+        <View style={styles.tearLine} />
+        <View style={[styles.notch, styles.notchRight]} />
+      </View>
+
+      {ride.startOtp ? (
+        <View style={styles.codeRow}>
+          <View style={styles.flex}>
+            <Text style={styles.codeLabel}>Ride code</Text>
+            <Text style={styles.codeHint} numberOfLines={1}>{compact ? 'At pickup' : 'Say it at pickup'}</Text>
+          </View>
+          <View
+            style={styles.codeTiles}
+            accessible
+            accessibilityLabel={`Ride code ${ride.startOtp.split('').join(' ')}. Tell it to your driver to start the ride.`}
+          >
+            {ride.startOtp.split('').map((d, i) => (
+              <View key={i} style={[styles.codeTile, compact && { width: 34, height: 42 }]}><Text style={styles.codeDigit}>{d}</Text></View>
+            ))}
+          </View>
+        </View>
+      ) : null}
+
+      <View style={styles.ticketDriver}>
+        <View style={styles.ticketAvatar}><Text style={styles.ticketAvatarText}>{initials(driver.name)}</Text></View>
+        <View style={styles.flex}>
+          <Text style={styles.ticketName} numberOfLines={1}>{driver.name}</Text>
+          <Text style={styles.ticketMeta} numberOfLines={1}>
+            ★ {driver.ratingAvg != null ? driver.ratingAvg.toFixed(1) : 'New'}
+            {driver.completedRides ? ` · ${driver.completedRides.toLocaleString('en-IN')} rides` : ''}
+          </Text>
+          {vehicle ? <Text style={styles.plateModel} numberOfLines={1}>{vehicle.make} {vehicle.model}</Text> : null}
+        </View>
+      </View>
+    </View>
+
+    <View style={styles.ticketActions}>
+      <TicketAction
+        icon="call"
+        label="Call"
+        tone="green"
+        disabled={!driver.phone}
+        onPress={() => { if (driver.phone) void Linking.openURL(`tel:${driver.phone}`); }}
+      />
+      <TicketAction
+        icon="chatbubble-ellipses"
+        label="Message"
+        tone="green"
+        disabled={!driver.phone}
+        onPress={() => { if (driver.phone) void Linking.openURL(`sms:${driver.phone}`); }}
+      />
+      <TicketAction icon="share-social" label="Share" tone="gold" onPress={shareTrip} />
+      <TicketAction icon="ellipsis-horizontal" label="More" tone="grey" onPress={() => rideOptions()} />
+    </View>
+
+    {payLabel ? (
+      <View style={styles.ticketPayRow}>
+        <Ionicons name={ride.paymentMethod === 'cash' ? 'cash-outline' : 'phone-portrait-outline'} size={16} color={T.green} />
+        <Text style={styles.ticketPayText}>
+          Pay {payLabel.toLowerCase() === 'upi' ? 'by UPI' : 'in cash'}{amount != null ? ` · ₹${amount}` : ''}
+        </Text>
+        {ride.couponCode && ride.discountInr > 0 ? (
+          <Text style={styles.couponBadge}>{ride.couponCode} −₹{ride.discountInr}</Text>
+        ) : null}
+      </View>
+    ) : null}
+    </>
+  );
+}
+
+const ACTION_TONES = {
+  green: { bg: '#E7F5EC', fg: '#12803D' },
+  gold: { bg: '#FDF3DC', fg: '#6B4600' },
+  grey: { bg: '#F1F3F1', fg: '#16241B' },
+} as const;
+
+function TicketAction({ icon, label, tone, onPress, disabled }: {
+  icon: keyof typeof Ionicons.glyphMap; label: string; tone: keyof typeof ACTION_TONES;
+  onPress: () => void; disabled?: boolean;
+}) {
+  const c = ACTION_TONES[tone];
+  return (
+    <Pressable
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ disabled: !!disabled }}
+      disabled={disabled}
+      onPress={onPress}
+      style={({ pressed }) => [styles.ticketAction, { backgroundColor: c.bg }, disabled && styles.disabled, pressed && styles.dim]}
+    >
+      <Ionicons name={icon} size={20} color={c.fg} />
+      <Text style={[styles.ticketActionText, { color: c.fg }]}>{label}</Text>
+    </Pressable>
+  );
+}
 
 function TripCard({ details }: { details: RideDetails }) {
   const { ride } = details;
@@ -990,6 +1050,37 @@ const styles = StyleSheet.create({
   driverName: { color: T.ink, fontSize: 15, fontWeight: '800' },
   plate: { backgroundColor: T.plate, borderWidth: 1.5, borderColor: T.ink, color: T.ink, fontSize: 12, fontWeight: '800', letterSpacing: 0.8, paddingHorizontal: 7, paddingVertical: 3, borderRadius: 6, overflow: 'hidden' },
 
+  ticket: { borderRadius: 20, backgroundColor: T.greenSoft, borderWidth: 1, borderColor: '#DCEFE3', overflow: 'hidden' },
+  ticketTop: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 14, paddingBottom: 12 },
+  ticketEyebrow: { color: T.muted, fontSize: 13, fontWeight: '600' },
+  ticketEta: { color: T.ink, fontSize: 28, fontWeight: '800', letterSpacing: -0.5, marginTop: 1 },
+  ticketMeet: { color: T.green, fontSize: 13, fontWeight: '700', marginTop: 2 },
+  ticketVehicleCol: { alignItems: 'center' },
+  ticketVehicle: { width: 72, height: 58, borderRadius: 16, alignItems: 'center', justifyContent: 'center' },
+  ticketVehicleImg: { width: 54, height: 46 },
+  tear: { height: 18, justifyContent: 'center' },
+  tearLine: { marginHorizontal: 16, borderTopWidth: 1.5, borderStyle: 'dashed', borderColor: '#C9DCCF' },
+  notch: { position: 'absolute', top: 0, width: 18, height: 18, borderRadius: 9, backgroundColor: '#FFFFFF', borderWidth: 1, borderColor: '#DCEFE3' },
+  notchLeft: { left: -9 },
+  notchRight: { right: -9 },
+  codeRow: { flexDirection: 'row', alignItems: 'center', gap: 12, paddingHorizontal: 16, paddingTop: 4, paddingBottom: 12 },
+  codeLabel: { color: T.ink, fontSize: 15, fontWeight: '800' },
+  codeHint: { color: T.muted, fontSize: 12, fontWeight: '600', marginTop: 1 },
+  codeTiles: { flexDirection: 'row', gap: 6 },
+  codeTile: { width: 38, height: 46, borderRadius: 11, backgroundColor: T.ink, alignItems: 'center', justifyContent: 'center' },
+  codeDigit: { color: '#F4BC2C', fontSize: 24, fontWeight: '800', fontVariant: ['tabular-nums'] },
+  ticketDriver: { flexDirection: 'row', alignItems: 'center', gap: 10, marginHorizontal: 10, marginBottom: 10, padding: 10, borderRadius: 14, backgroundColor: '#FFFFFF' },
+  ticketAvatar: { width: 42, height: 42, borderRadius: 21, backgroundColor: T.greenBright, alignItems: 'center', justifyContent: 'center' },
+  ticketAvatarText: { color: '#FFFFFF', fontSize: 15, fontWeight: '800' },
+  ticketName: { color: T.ink, fontSize: 15, fontWeight: '800' },
+  ticketMeta: { color: T.muted, fontSize: 12, fontWeight: '600', marginTop: 1 },
+  plateBadge: { marginTop: -8, backgroundColor: '#F4BC2C', color: T.ink, borderWidth: 1.5, borderColor: T.ink, borderRadius: 6, overflow: 'hidden', paddingHorizontal: 7, paddingVertical: 2, fontSize: 13, fontWeight: '800', letterSpacing: 0.8, fontVariant: ['tabular-nums'] },
+  plateModel: { color: T.muted, fontSize: 12, fontWeight: '600', marginTop: 1 },
+  ticketActions: { flexDirection: 'row', gap: 8 },
+  ticketAction: { flex: 1, minHeight: 56, borderRadius: 14, alignItems: 'center', justifyContent: 'center', gap: 3 },
+  ticketActionText: { fontSize: 12, fontWeight: '700' },
+  ticketPayRow: { flexDirection: 'row', alignItems: 'center', gap: 6, justifyContent: 'center' },
+  ticketPayText: { color: T.ink, fontSize: 13, fontWeight: '700' },
   pickupTitle: { color: T.ink, fontSize: 21, fontWeight: '800', textAlign: 'center', letterSpacing: -0.2 },
   pinBar: { flexDirection: 'row', alignItems: 'center', gap: 10, minHeight: 64, paddingHorizontal: 18, borderRadius: 14, backgroundColor: T.green },
   pinBarLabel: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },

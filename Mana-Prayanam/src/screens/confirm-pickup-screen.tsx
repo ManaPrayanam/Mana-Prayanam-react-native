@@ -19,6 +19,7 @@ import { requestRide } from '@/api/rides';
 import { useSession } from '@/auth/session';
 import { LocationMap, type LocationMapHandle } from '@/components/location-map';
 import { rememberBookedRide } from '@/location/booked-ride';
+import { openStreetView } from '@/location/street-view';
 import { clearPendingBooking, getPendingBooking } from '@/location/pending-booking';
 import { setRideDraft } from '@/location/ride-draft';
 import { LiveRideScreen } from '@/screens/live-ride-screen';
@@ -280,7 +281,22 @@ export function ConfirmPickupScreen() {
             />
             {searching ? <ActivityIndicator size="small" color={T.green} /> : null}
           </View>
-        ) : null}
+        ) : (
+          <>
+            <View style={styles.flex} />
+            {center ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See this pickup spot in street view"
+                onPress={() => { void openStreetView(center); }}
+                style={({ pressed }) => [styles.streetBtn, pressed && styles.dim]}
+              >
+                <Ionicons name="walk-outline" size={18} color={T.green} />
+                <Text style={styles.streetText}>Street view</Text>
+              </Pressable>
+            ) : null}
+          </>
+        )}
       </View>
 
       {searchOpen && hits.length > 0 ? (
@@ -363,6 +379,8 @@ const styles = StyleSheet.create({
   pinDotInner: { width: 7, height: 7, borderRadius: 2, backgroundColor: '#FFFFFF' },
 
   topBar: { position: 'absolute', left: 16, right: 16, flexDirection: 'row', alignItems: 'center', gap: 10 },
+  streetBtn: { height: 48, paddingHorizontal: 16, borderRadius: 24, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 8, ...shadow },
+  streetText: { color: T.green, fontSize: 14, fontWeight: '800' },
   roundBtn: { width: 48, height: 48, borderRadius: 24, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', ...shadow },
   searchBox: { flex: 1, minHeight: 48, borderRadius: 24, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 8, paddingHorizontal: 14, ...shadow },
   searchInput: { flex: 1, minWidth: 0, fontSize: 15, fontWeight: '600', color: T.ink, paddingVertical: 10 },

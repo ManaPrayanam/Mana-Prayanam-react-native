@@ -32,6 +32,7 @@ import {
 import { useSession } from '@/auth/session';
 import { RouteMap, type RouteMapHandle } from '@/components/route-map';
 import { takeBookedRide } from '@/location/booked-ride';
+import { openStreetView } from '@/location/street-view';
 import { testDriverStart, withTestDriver } from '@/location/test-drivers';
 import { color } from '@/theme/brand';
 
@@ -340,10 +341,23 @@ export function LiveRideScreen({ rideId }: { rideId: string }) {
             <Text style={styles.sosText}>SOS</Text>
           </Pressable>
         ) : (
-          <Pressable accessibilityRole="button" accessibilityLabel="Safety" onPress={sos} style={({ pressed }) => [styles.safetyBtn, pressed && styles.dim]}>
-            <Ionicons name="shield-outline" size={17} color={T.redText} />
-            <Text style={styles.safetyText}>Safety</Text>
-          </Pressable>
+          <View style={styles.topRight}>
+            {(stage === 'assigned' || stage === 'arrived') && pickupCoords ? (
+              <Pressable
+                accessibilityRole="button"
+                accessibilityLabel="See the pickup spot in street view"
+                onPress={() => { void openStreetView(pickupCoords); }}
+                style={({ pressed }) => [styles.safetyBtn, pressed && styles.dim]}
+              >
+                <Ionicons name="walk-outline" size={17} color={T.green} />
+                {width >= 360 ? <Text style={styles.streetText}>Street view</Text> : null}
+              </Pressable>
+            ) : null}
+            <Pressable accessibilityRole="button" accessibilityLabel="Safety" onPress={sos} style={({ pressed }) => [styles.safetyBtn, pressed && styles.dim]}>
+              <Ionicons name="shield-outline" size={17} color={T.redText} />
+              <Text style={styles.safetyText}>Safety</Text>
+            </Pressable>
+          </View>
         )}
       </View>
 
@@ -1043,6 +1057,8 @@ const styles = StyleSheet.create({
   roundBtn: { width: 46, height: 46, borderRadius: 23, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', ...shadow },
   safetyBtn: { height: 46, paddingHorizontal: 16, borderRadius: 23, backgroundColor: '#FFFFFF', flexDirection: 'row', alignItems: 'center', gap: 8, ...shadow },
   safetyText: { color: T.redText, fontSize: 14, fontWeight: '800' },
+  topRight: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  streetText: { color: T.green, fontSize: 14, fontWeight: '800' },
   sosBtn: { height: 46, paddingHorizontal: 18, borderRadius: 23, backgroundColor: T.red, flexDirection: 'row', alignItems: 'center', gap: 8, ...shadow, shadowColor: T.red },
   sosText: { color: '#FFFFFF', fontSize: 14, fontWeight: '800' },
   banner: { position: 'absolute', left: 16, right: 16, zIndex: 5, flexDirection: 'row', alignItems: 'center', gap: 12, padding: 12, borderRadius: 16, backgroundColor: T.green, ...shadow, shadowColor: T.green },

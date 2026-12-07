@@ -25,6 +25,8 @@ type Props = {
   initial: MapCoords;
   onCenterChange: (coords: MapCoords) => void;
   onReady?: () => void;
+  /** The rider started dragging/zooming the map (the pin's spot is about to change). */
+  onMoveStart?: () => void;
   locked?: boolean;
 };
 
@@ -77,6 +79,8 @@ try {
   map.on('load', () => post({type:'ready'}));
   map.on('error', () => post({type:'error'}));
   map.on('idle', () => { if (map.areTilesLoaded()) post({type:'idle'}); });
+  // Only the rider's own drags/zooms are reported (not goTo / setSheetCover jumps).
+  map.on('movestart', (event) => { if (event.originalEvent) post({type:'moving'}); });
   map.on('moveend', (event) => {
     if (!event.originalEvent) return;
     const point = map.unproject(focusPoint());
@@ -87,7 +91,7 @@ try {
 }
 
 export const LocationMap = forwardRef<LocationMapHandle, Props>(function LocationMap(
-  { initial, onCenterChange, onReady, locked }, ref,
+  { initial, onCenterChange, onReady, onMoveStart, locked }, ref,
 ) {
   const web = useRef<MapWebViewHandle>(null);
   const [source] = useState(() => ({ html: makeHtml(initial) }));
@@ -124,6 +128,7 @@ export const LocationMap = forwardRef<LocationMapHandle, Props>(function Locatio
           try {
             const message = JSON.parse(nativeEvent.data);
             if (message.type === 'ready') onReady?.();
+            if (message.type === 'moving') onMoveStart?.();
             if (message.type === 'error') setFailed(true);
             if (message.type === 'idle') setFailed(false);
             if (message.type === 'pickup' && Number.isFinite(message.lat) && Number.isFinite(message.lng)) {

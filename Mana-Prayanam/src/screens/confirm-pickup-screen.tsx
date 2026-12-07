@@ -58,7 +58,6 @@ export function ConfirmPickupScreen() {
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeReq = useRef(0);
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const skipNextGeocode = useRef(true); // the first centre is the pickup we already know
 
   const [center, setCenter] = useState<MapCoords | null>(booking?.pickup ?? null);
   const [address, setAddress] = useState(booking?.pickupLabel ?? '');
@@ -99,15 +98,21 @@ export function ConfirmPickupScreen() {
     }, 450);
   }, []);
 
+  // The map reports only the rider's own drags (never our goTo jumps), so EVERY report is a
+  // new spot: capture it and look up its address. (Skipping the first one lost the first drag.)
   const onCenterChange = useCallback((coords: MapCoords) => {
     setCenter(coords);
     setError('');
-    if (skipNextGeocode.current) {
-      skipNextGeocode.current = false;
-      return;
-    }
+    setGeocoding(true);
     lookupAddress(coords);
   }, [lookupAddress]);
+
+  // While the map is being dragged the old address is stale: don't let Confirm use it.
+  const onMoveStart = useCallback(() => {
+    geocodeReq.current += 1;
+    if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
+    setGeocoding(true);
+  }, []);
 
   const onSearchChange = useCallback((text: string) => {
     setQuery(text);
@@ -133,7 +138,9 @@ export function ConfirmPickupScreen() {
     setHits([]);
     setAddress(hit.label);
     setCenter(hit.coords);
-    skipNextGeocode.current = true;
+    geocodeReq.current += 1; // drop any lookup still running for the old spot
+    if (geocodeTimer.current) clearTimeout(geocodeTimer.current);
+    setGeocoding(false);
     mapRef.current?.goTo(hit.coords, 18);
   }
 
@@ -209,6 +216,7 @@ export function ConfirmPickupScreen() {
           ref={mapRef}
           initial={booking.pickup}
           onCenterChange={onCenterChange}
+          onMoveStart={onMoveStart}
           onReady={() => {
             // Report the point under the pin's dot, and centre the pickup there.
             mapRef.current?.setSheetCover(1 - 2 * PIN_Y, PIN_Y);

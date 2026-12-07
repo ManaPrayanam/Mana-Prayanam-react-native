@@ -27,7 +27,6 @@ export function PickOnMapScreen() {
   const searchTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const geocodeReq = useRef(0);
-  const skipNextGeocode = useRef(false);
 
   const [initial, setInitial] = useState<MapCoords | null>(() => {
     const draft = getRideDraft();
@@ -95,11 +94,8 @@ export function PickOnMapScreen() {
   }, []);
 
   const onCenterChange = useCallback((coords: MapCoords) => {
+    // Only the rider's own drags are reported, so every report is a new spot to capture.
     setCenter(coords);
-    if (skipNextGeocode.current) {
-      skipNextGeocode.current = false;
-      return;
-    }
     setHits([]);
     lookupAddress(coords);
   }, [lookupAddress]);
@@ -133,7 +129,6 @@ export function PickOnMapScreen() {
     setHits([]);
     setAddress(hit.label);
     setCenter(hit.coords);
-    skipNextGeocode.current = true;
     mapRef.current?.goTo(hit.coords, 17);
   }
 

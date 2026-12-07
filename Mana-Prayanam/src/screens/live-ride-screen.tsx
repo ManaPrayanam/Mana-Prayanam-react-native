@@ -535,7 +535,12 @@ export function RideTicket({ details, approachMins, progress, arrived, waitLeft,
         <View style={[styles.tkNotch, styles.tkNotchRight]} />
         <View style={styles.tkTrack}>
           <View style={styles.tkDash} />
-          <Animated.View style={[styles.tkDone, { width: Animated.add(slide, carW / 2) }]} />
+          {/* Travelled part: a full-width bar slid in from the left (native driver can't animate width). */}
+          <View style={styles.tkDoneClip}>
+            <Animated.View
+              style={[styles.tkDone, { width: Math.max(trackW, 1), transform: [{ translateX: Animated.add(slide, carW / 2 - Math.max(trackW, 1)) }] }]}
+            />
+          </View>
           {!arrived ? (
             <View style={styles.tkPin}><View style={styles.tkPinDot} /></View>
           ) : null}
@@ -1096,7 +1101,8 @@ const styles = StyleSheet.create({
   tkNotchRight: { right: -9 },
   tkTrack: { height: 46, justifyContent: 'center' },
   tkDash: { position: 'absolute', left: 0, right: 0, top: 22, borderTopWidth: 2, borderStyle: 'dashed', borderColor: '#CFDDD3' },
-  tkDone: { position: 'absolute', left: 0, top: 22, height: 3, borderRadius: 2, backgroundColor: T.greenBright },
+  tkDoneClip: { position: 'absolute', left: 0, right: 0, top: 22, height: 3, overflow: 'hidden', borderRadius: 2 },
+  tkDone: { height: 3, borderRadius: 2, backgroundColor: T.greenBright },
   tkPin: { position: 'absolute', right: 0, top: 12, width: 22, height: 22, borderRadius: 11, backgroundColor: T.greenBright, borderWidth: 3, borderColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center', ...shadow },
   tkPinDot: { width: 6, height: 6, borderRadius: 2, backgroundColor: '#FFFFFF' },
   tkCar: { position: 'absolute', left: 0, bottom: 20 },

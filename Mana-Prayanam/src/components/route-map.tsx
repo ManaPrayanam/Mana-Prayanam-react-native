@@ -565,12 +565,12 @@ try {
   }
 
   /** Frame vehicle origin + pickup ABOVE the sheet using jumpTo (fitBounds was failing). */
-  function forceFrameDriverOrigin(a, b) {
+  function forceFrameDriverOrigin(a, b, durationMs) {
     const dLng = Math.abs(a[0] - b[0]);
     const dLat = Math.abs(a[1] - b[1]);
     // Zoom in as close as possible while the vehicle and the pickup both stay visible
     // above the bottom sheet (street level, like ride apps), not a fixed city-wide zoom.
-    try { map.stop(); } catch (_) {}
+    // Animated (zooms OUT from the pickup to show where the driver is), unless told otherwise.
     try {
       const bounds = new maplibregl.LngLatBounds(a, a);
       bounds.extend(b);
@@ -578,8 +578,26 @@ try {
       map.fitBounds(bounds, {
         padding: { top: pad.top + 40, left: 56, right: 56, bottom: pad.bottom + 24 },
         maxZoom: 16.6,
-        duration: 0,
+        duration: typeof durationMs === 'number' ? durationMs : 1100,
+        essential: true,
       });
+      // If the animation didn't run (a paused/background WebView skips frames), jump there.
+      const ms = typeof durationMs === 'number' ? durationMs : 1100;
+      if (ms > 0) {
+        setTimeout(function() {
+          try {
+            const view = map.getBounds();
+            if (!view.contains(a) || !view.contains(b)) {
+              map.stop();
+              map.fitBounds(bounds, {
+                padding: { top: pad.top + 40, left: 56, right: 56, bottom: pad.bottom + 24 },
+                maxZoom: 16.6,
+                duration: 0,
+              });
+            }
+          } catch (_) {}
+        }, ms + 300);
+      }
     } catch (_) {
       const span = Math.max(dLng, dLat, 0.004);
       map.jumpTo({ center: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], zoom: span < 0.01 ? 14.6 : 13.4 });
@@ -587,6 +605,8 @@ try {
   }
 
   window.forceShowDriverOrigin = function(driverLng, driverLat) {
+    // Once the vehicle is moving, the approach itself keeps the camera on it: don't jump back.
+    if (approachTimer) return;
     forceFrameDriverOrigin([driverLng, driverLat], pickup.slice());
   };
 
@@ -673,6 +693,10 @@ try {
         paint: { 'line-color': '#16241B', 'line-width': 5, 'line-opacity': 0.95 },
       });
     }
+    try {
+      map.setPaintProperty('approach-line', 'line-opacity-transition', { duration: 0, delay: 0 });
+      map.setPaintProperty('approach-line', 'line-opacity', 0.95);
+    } catch (_) {}
 
     const start = path[0];
     const end = path[path.length - 1];
@@ -695,6 +719,13 @@ try {
         driverMarker = window.__originMk;
         window.__originMk = null;
         driverMarker.setLngLat(start);
+        moveImg = driverMarker.getElement().querySelector('img');
+        if (moveImg) {
+          moveImg.style.transition = 'transform .45s ease';
+          moveImg.style.transformOrigin = '50% 50%';
+          driverImgEl = moveImg;
+          faceAlong(moveImg, path[0], path[Math.min(1, path.length - 1)]);
+        }
       } catch (_) {
         driverMarker = null;
       }
@@ -739,9 +770,10 @@ try {
       .addTo(map);
     post({ type: 'approachEta', mins: startMins, arrived: false });
 
-    function trimApproachBehind(fromIdx) {
-      // Only keep the path AHEAD of the auto — line disappears behind it
+    function trimApproachBehind(fromIdx, head) {
+      // Only keep the path AHEAD of the vehicle — line disappears behind it
       const remaining = path.slice(Math.min(fromIdx, path.length - 1));
+      if (head) remaining.unshift(head);
       if (remaining.length < 2) {
         remaining.length = 0;
         remaining.push(path[path.length - 1], path[path.length - 1]);
@@ -758,6 +790,15 @@ try {
     }
 
     function clearApproachLine() {
+      // Fade the line out (and the distance pill), then remove it.
+      try {
+        map.setPaintProperty('approach-line', 'line-opacity-transition', { duration: 900, delay: 0 });
+        map.setPaintProperty('approach-line', 'line-opacity', 0);
+      } catch (_) {}
+      setTimeout(removeApproachLine, 950);
+    }
+    function removeApproachLine() {
+      if (approachTimer) return; // a new approach started meanwhile
       try {
         if (map.getSource('approach')) {
           map.getSource('approach').setData({
@@ -772,14 +813,30 @@ try {
       } catch (_) {}
     }
 
-    // Instant zoom-out to the vehicle's starting location + pickup
-    forceFrameDriverOrigin(start, end);
-    setTimeout(function() { forceFrameDriverOrigin(start, end); }, 200);
-    setTimeout(function() { forceFrameDriverOrigin(start, end); }, 700);
+    // Ride accepted: zoom OUT from the pickup to show where the driver is and the road to you.
+    forceFrameDriverOrigin(start, end, 1400);
+    window.__reframe = function() {
+      const at = driverMarker ? driverMarker.getLngLat() : null;
+      forceFrameDriverOrigin(at ? [at.lng, at.lat] : start, end, 600);
+    };
 
     const total = Math.max(1, path.length - 1);
     const durationMs = 24000;
-    const tickMs = 250;
+    const tickMs = 100;
+    const routeKm = Math.max(remainingFrom(0), 0.0001);
+    /** Point km along the path, interpolated inside its segment (smooth, not node-to-node). */
+    function pointAlong(km) {
+      let acc = 0;
+      for (let k = 0; k < segKm.length; k++) {
+        if (acc + segKm[k] >= km || k === segKm.length - 1) {
+          const f = segKm[k] ? Math.min(1, Math.max(0, (km - acc) / segKm[k])) : 1;
+          const a = path[k], b = path[k + 1];
+          return { idx: k, ll: [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f] };
+        }
+        acc += segKm[k];
+      }
+      return { idx: total - 1, ll: path[total] };
+    }
     const startedAt = Date.now();
     let lastPosted = startMins;
     let finished = false;
@@ -790,23 +847,23 @@ try {
       if (finished) return;
       const elapsed = Date.now() - startedAt;
       const t = Math.min(1, elapsed / durationMs);
-      const idx = Math.min(total, Math.floor(t * total));
-      const cur = path[idx];
-      const prev = path[Math.max(0, idx - 1)];
-      if (moveImg) faceAlong(moveImg, prev, cur);
+      const at = pointAlong(t * routeKm);
+      const idx = at.idx;
+      const cur = at.ll;
+      if (moveImg) faceAlong(moveImg, path[idx], path[idx + 1] || path[idx]);
       if (driverMarker) driverMarker.setLngLat(cur);
       setDriverPoint(cur);
 
-      // Erase the green line behind the auto as it moves
+      // Erase the line behind the vehicle as it moves (line starts at the vehicle).
       if (idx !== lastTrimIdx) {
         lastTrimIdx = idx;
-        trimApproachBehind(idx);
+        trimApproachBehind(idx + 1, cur);
       }
 
-      // Keep origin framing until vehicle is close
-      if (elapsed - lastCam > 3200 && t < 0.85) {
+      // Follow it in: every few seconds, smoothly re-frame vehicle + pickup (closer each time).
+      if (elapsed > 1600 && elapsed - lastCam > 3500 && t < 0.9) {
         lastCam = elapsed;
-        forceFrameDriverOrigin(cur, end);
+        forceFrameDriverOrigin(cur, end, 1200);
       }
 
       const remainMin = Math.max(1, Math.ceil(startMins * (1 - t)));
@@ -829,8 +886,13 @@ try {
       setDriverPoint(path[total]);
       clearApproachLine();
       if (etaMarker) {
-        try { etaMarker.remove(); } catch (_) {}
+        const pill = etaMarker;
         etaMarker = null;
+        try {
+          pill.getElement().style.transition = 'opacity .8s ease';
+          pill.getElement().style.opacity = '0';
+        } catch (_) {}
+        setTimeout(function() { try { pill.remove(); } catch (_) {} }, 850);
       }
       try {
         map.easeTo({

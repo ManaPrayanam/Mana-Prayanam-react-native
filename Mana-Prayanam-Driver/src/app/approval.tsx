@@ -1,0 +1,10 @@
+import { Ionicons } from '@expo/vector-icons';
+import { router } from 'expo-router';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
+import { SafeAreaView } from 'react-native-safe-area-context';
+import { Brand, Button, Card, s } from '@/components/ui';
+import { C } from '@/theme/brand';
+export default function Approval() {
+ return <SafeAreaView style={s.page}><ScrollView contentContainerStyle={s.content}><Brand /><View style={local.hero}><View style={local.icon}><Ionicons name="hourglass-outline" size={52} color={C.green} /></View><Text style={s.eyebrow}>APPROVAL SCREEN PREVIEW</Text><Text style={[s.title,{textAlign:'center'}]}>A little review.{'\n'}A new beginning.</Text><Text style={[s.copy,{textAlign:'center'}]}>After you submit your application, this is where you’ll see your review status.</Text></View><Card><View style={s.row}><Ionicons name="time-outline" size={22} color={C.goldInk} /><Text style={local.heading}>What happens next?</Text></View><Text style={s.copy}>Our admin team checks your profile, vehicle details, and documents. If anything needs correcting, you’ll see what to update here.</Text><View style={local.lock}><Ionicons name="lock-closed-outline" size={22} color={C.green} /><Text style={[s.copy,{flex:1}]}>Ride requests become available only after admin approval.</Text></View></Card><View style={s.notice}><Text style={s.noticeText}>No application has been submitted. This is a design preview; live approval status is not connected yet.</Text></View><Button title="Back to registration" onPress={()=>router.back()} /><Button title="Back to welcome" secondary onPress={()=>router.replace('/')} /></ScrollView></SafeAreaView>;
+}
+const local=StyleSheet.create({hero:{alignItems:'center',gap:18,paddingVertical:28},icon:{width:112,height:112,borderRadius:56,backgroundColor:C.tint,alignItems:'center',justifyContent:'center'},heading:{fontSize:17,fontWeight:'800',color:C.ink},lock:{flexDirection:'row',gap:12,padding:14,backgroundColor:C.tint,borderRadius:14}});

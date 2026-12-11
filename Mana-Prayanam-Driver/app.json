@@ -1,0 +1,35 @@
+{
+  "expo": {
+    "name": "Mana Prayanam Driver",
+    "slug": "mana-prayanam-driver",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "scheme": "manaprayanamdriver",
+    "userInterfaceStyle": "light",
+    "icon": "./assets/images/mana-logo.png",
+    "ios": {
+      "bundleIdentifier": "com.manaprayanam.driver",
+      "supportsTablet": true
+    },
+    "android": {
+      "package": "com.manaprayanam.driver",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/mana-adaptive-icon.png",
+        "backgroundColor": "#FFFFFF"
+      }
+    },
+    "web": {
+      "output": "static",
+      "favicon": "./assets/images/mana-logo.png"
+    },
+    "plugins": [
+      "expo-router",
+      "expo-image",
+      "expo-splash-screen",
+      "expo-web-browser"
+    ],
+    "experiments": {
+      "typedRoutes": true
+    }
+  }
+}

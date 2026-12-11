@@ -57,7 +57,7 @@ export function SearchingRadar({ label = 'Searching for drivers…' }: { label?:
 
 const styles = StyleSheet.create({
   wrap: {
-    ...StyleSheet.absoluteFillObject,
+    ...StyleSheet.absoluteFill,
     alignItems: 'center',
     justifyContent: 'center',
     paddingBottom: '28%',

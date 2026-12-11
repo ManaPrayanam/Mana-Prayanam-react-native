@@ -84,6 +84,14 @@ function Navigation() {
         }}
       />
       <Stack.Screen
+        name="confirm-pickup"
+        options={{
+          headerShown: false,
+          animation: 'slide_from_right',
+          gestureEnabled: true,
+        }}
+      />
+      <Stack.Screen
         name="ride-quote"
         options={{
           headerShown: false,

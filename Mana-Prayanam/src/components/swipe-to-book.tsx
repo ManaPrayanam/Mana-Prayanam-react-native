@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { useEffect } from 'react';
-import { Image, StyleSheet, View, type ImageSourcePropType } from 'react-native';
+import { Image, StyleSheet, useWindowDimensions, View, type ImageSourcePropType } from 'react-native';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
   Extrapolation,
@@ -11,7 +11,7 @@ import Animated, {
   withSpring,
 } from 'react-native-reanimated';
 
-const TRACK_H = 56;
+const TRACK_H = 60;
 const KNOB = 48;
 const PAD = 4;
 
@@ -27,12 +27,14 @@ type Props = {
 
 export function SwipeToBook({
   label,
-  icon = 'bicycle',
+  icon,
   iconSource,
   disabled = false,
   loading = false,
   onSwipeComplete,
 }: Props) {
+  const { width } = useWindowDimensions();
+  const labelSize = width < 360 ? 15 : 17;
   const trackW = useSharedValue(0);
   const x = useSharedValue(0);
   const locked = useSharedValue(false);
@@ -60,10 +62,9 @@ export function SwipeToBook({
       const max = Math.max(0, trackW.value - KNOB - PAD * 2);
       if (x.value > max * 0.72) {
         locked.value = true;
-        x.value = withSpring(max, { damping: 20, stiffness: 240 }, (finished) => {
-          'worklet';
-          if (finished) runOnJS(onSwipeComplete)();
-        });
+        // Start booking right away; the knob finishes its slide while the request runs.
+        runOnJS(onSwipeComplete)();
+        x.value = withSpring(max, { damping: 20, stiffness: 240 });
       } else {
         x.value = withSpring(0, { damping: 18, stiffness: 220 });
       }
@@ -91,64 +92,75 @@ export function SwipeToBook({
       accessibilityRole="adjustable"
       accessibilityLabel={loading ? 'Booking' : `Swipe to ${label}`}
     >
-      <Animated.Text style={[styles.label, labelStyle]}>
+      <Animated.Text
+        style={[styles.label, { fontSize: labelSize }, labelStyle]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.8}
+      >
         {loading ? 'Booking…' : `Swipe to ${label}`}
       </Animated.Text>
       <GestureDetector gesture={pan}>
         <Animated.View style={[styles.knob, knobStyle]}>
           {loading ? (
-            <Ionicons name="hourglass-outline" size={22} color="#FFFFFF" />
+            <Ionicons name="hourglass-outline" size={22} color={GREEN} />
           ) : iconSource ? (
             <Image source={iconSource} style={styles.knobImg} resizeMode="contain" />
+          ) : icon ? (
+            <Ionicons name={icon} size={22} color={GREEN} />
           ) : (
-            <Ionicons name={icon} size={22} color="#FFFFFF" />
+            <View style={styles.chevrons}>
+              <Ionicons name="chevron-forward" size={20} color={GREEN} />
+              <Ionicons name="chevron-forward" size={20} color={GREEN} style={styles.chevron2} />
+            </View>
           )}
         </Animated.View>
       </GestureDetector>
-      {!loading ? (
-        <View style={styles.hint} pointerEvents="none">
-          <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.55)" />
-          <Ionicons name="chevron-forward" size={16} color="rgba(255,255,255,0.35)" />
-        </View>
-      ) : null}
     </View>
   );
 }
 
+const GREEN = '#12803D';
+
 const styles = StyleSheet.create({
   track: {
     height: TRACK_H,
-    borderRadius: 14,
-    backgroundColor: '#3A673D',
+    borderRadius: 18,
+    backgroundColor: GREEN,
     overflow: 'hidden',
     justifyContent: 'center',
+    shadowColor: GREEN,
+    shadowOpacity: 0.28,
+    shadowRadius: 11,
+    shadowOffset: { width: 0, height: 8 },
+    elevation: 4,
   },
   label: {
     alignSelf: 'center',
+    // Keep the text clear of the knob on narrow phones.
+    paddingLeft: KNOB + PAD + 8,
+    paddingRight: 12,
     color: '#FFFFFF',
-    fontSize: 16,
-    fontWeight: '800',
-    letterSpacing: 0.2,
+    fontSize: 17,
+    fontWeight: '700',
+    letterSpacing: 0.1,
   },
   knob: {
     position: 'absolute',
-    left: PAD,
+    left: PAD + 2,
     top: (TRACK_H - KNOB) / 2,
     width: KNOB,
     height: KNOB,
-    backgroundColor: 'transparent',
+    borderRadius: 14,
+    backgroundColor: '#FFFFFF',
     alignItems: 'center',
     justifyContent: 'center',
   },
   knobImg: {
-    width: 44,
-    height: 40,
+    width: 40,
+    height: 36,
   },
-  hint: {
-    position: 'absolute',
-    right: 14,
-    flexDirection: 'row',
-    alignItems: 'center',
-  },
+  chevrons: { flexDirection: 'row', alignItems: 'center' },
+  chevron2: { marginLeft: -11 },
   disabled: { opacity: 0.6 },
 });

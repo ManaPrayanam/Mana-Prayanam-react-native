@@ -14,37 +14,10 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { searchPlaces, type MapCoords, type PlaceHit } from '@/api/geocode';
+import { loadRecentDrops, SAMPLE_DROPS, saveRecentDrop, type RecentDrop } from '@/location/recent-drops';
 import { getRideDraft, setRideDraft } from '@/location/ride-draft';
 import { peekLocation, warmLocation } from '@/location/warm-location';
 import { color, spacing } from '@/theme/brand';
-
-const RECENT_DROPS = [
-  {
-    id: 'drop-1',
-    title: 'Indiranagar 100 Feet Rd',
-    address: '100 Feet Road, HAL 2nd Stage, Indiranagar, Bengaluru',
-  },
-  {
-    id: 'drop-2',
-    title: 'HSR Layout Sector 2',
-    address: '27th Main Rd, Sector 2, HSR Layout, Bengaluru',
-  },
-  {
-    id: 'drop-3',
-    title: 'Koramangala 5th Block',
-    address: '80 Feet Rd, 5th Block, Koramangala, Bengaluru',
-  },
-  {
-    id: 'drop-4',
-    title: 'MG Road Metro',
-    address: 'Mahatma Gandhi Road, Shanthala Nagar, Bengaluru',
-  },
-  {
-    id: 'drop-5',
-    title: 'Whitefield ITPL',
-    address: 'ITPL Main Rd, Whitefield, Bengaluru',
-  },
-] as const;
 
 export function DestinationScreen() {
   const params = useLocalSearchParams<{ pickup?: string; destination?: string }>();
@@ -59,6 +32,16 @@ export function DestinationScreen() {
   const [hits, setHits] = useState<PlaceHit[]>([]);
   const [searching, setSearching] = useState(false);
   const [resolving, setResolving] = useState(false);
+  /** The rider's own recent drops (with coordinates); samples until they have some. */
+  const [recents, setRecents] = useState<RecentDrop[] | null>(null);
+
+  useEffect(() => {
+    let alive = true;
+    void loadRecentDrops().then((rows) => { if (alive) setRecents(rows); });
+    return () => { alive = false; };
+  }, []);
+  const hasOwnRecents = !!recents && recents.length > 0;
+  const recentList = hasOwnRecents ? recents! : SAMPLE_DROPS;
 
   useEffect(() => {
     const t = setTimeout(() => inputRef.current?.focus(), 400);
@@ -122,12 +105,13 @@ export function DestinationScreen() {
       done = true;
       hideSub.remove();
       clearTimeout(fallback);
-      setTimeout(go, 40);
+      go();
     };
     const hideSub = Keyboard.addListener('keyboardDidHide', finish);
     inputRef.current?.blur();
     Keyboard.dismiss();
-    const fallback = setTimeout(finish, 280);
+    // Don't make the rider wait for the keyboard animation: move on quickly either way.
+    const fallback = setTimeout(finish, Keyboard.isVisible() ? 120 : 0);
   }, []);
 
   const leave = useCallback(() => {
@@ -147,10 +131,17 @@ export function DestinationScreen() {
     return () => sub.remove();
   }, [leave]);
 
-  function goToQuote(dropLabel: string, dropCoords: MapCoords) {
+  function goToQuote(dropLabel: string, dropCoords: MapCoords, address?: string) {
     const draft = getRideDraft();
     const pickupCoords = draft.pickup ?? peekLocation();
     if (!pickupCoords) return;
+    // Remember it with its coordinates, so next time it's one tap with no lookup.
+    const [first, ...rest] = dropLabel.split(',');
+    void saveRecentDrop({
+      title: first.trim() || dropLabel,
+      address: address ?? (rest.join(',').trim() || dropLabel),
+      coords: dropCoords,
+    });
     setRideDraft({
       pickupLabel: draft.pickupLabel || pickup || 'Current location',
       dropLabel,
@@ -319,17 +310,19 @@ export function DestinationScreen() {
           </>
         ) : null}
 
-        <Text style={styles.recentTitle}>Previously used</Text>
+        <Text style={styles.recentTitle}>{hasOwnRecents ? 'Previously used' : 'Popular places'}</Text>
         <View style={styles.recentList}>
-          {RECENT_DROPS.map((ride, index) => (
+          {recentList.map((ride, index) => (
             <Pressable
-              key={ride.id}
+              key={`${ride.title}-${index}`}
               accessibilityRole="button"
               accessibilityLabel={`Use ${ride.title}`}
-              onPress={() => { void confirm(ride.title); }}
+              onPress={() => {
+                if (!leaving.current) goToQuote(ride.title, ride.coords, ride.address);
+              }}
               style={({ pressed }) => [
                 styles.recentRow,
-                index < RECENT_DROPS.length - 1 && styles.recentDivider,
+                index < recentList.length - 1 && styles.recentDivider,
                 pressed && styles.dim,
               ]}
             >

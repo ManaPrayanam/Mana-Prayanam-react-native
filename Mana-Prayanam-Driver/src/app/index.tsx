@@ -1,21 +1,70 @@
-import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { Image, ScrollView, StyleSheet, Text, View } from 'react-native';
-import { SafeAreaView } from 'react-native-safe-area-context';
-import { Brand, Button, Card, s } from '@/components/ui';
-import { C } from '@/theme/brand';
+import { Image, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Text } from '@/components/Text';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
+
+const LIME = '#D9EE79';
+
 export default function Welcome() {
-  return <SafeAreaView style={s.page}><ScrollView contentContainerStyle={s.content}>
-    <Brand />
-    <View style={local.hero}><View style={local.sun} /><View style={local.vehicle}><Image source={require('@/assets/images/fleet/bike-3d.png')} style={{width:130,height:115}} resizeMode="contain" /><View style={local.auto}><Image source={require('@/assets/images/fleet/auto-3d.png')} style={{width:90,height:90}} resizeMode="contain" /></View></View><View style={local.pill}><Ionicons name="navigate" size={14} color={C.green} /><Text style={local.pillText}>Your city. Your next chapter.</Text></View></View>
-    <Text style={s.eyebrow}>LET’S MOVE FORWARD, TOGETHER</Text>
-    <Text style={s.title}>Your journey.{'\n'}More possibilities.</Text>
-    <Text style={s.copy}>Join Mana Prayanam as a Bike or Auto driver partner. Start with your details. Get approved, then get on the road.</Text>
-    <Card>{[['person-outline', 'Create your profile', 'Tell us about yourself and your vehicle.'], ['document-text-outline', 'Get your documents reviewed', 'Our team checks your application.'], ['checkmark-circle-outline', 'Start after approval', 'Go online once your account is approved.']].map(([icon,title,body],i)=><View key={title} style={s.row}><View style={local.step}><Text style={local.stepText}>{i+1}</Text></View><View style={{flex:1}}><Text style={local.heading}>{title}</Text><Text style={s.copy}>{body}</Text></View></View>)}</Card>
-    <Button title="Register as a driver" onPress={() => router.push('/register')} />
-    <Text style={local.footer}>Driver app · Registration preview</Text>
-  </ScrollView></SafeAreaView>;
+  const insets = useSafeAreaInsets();
+  const { height, width } = useWindowDimensions();
+  const compact = height < 740;
+  const horizontal = width < 360 ? 22 : 28;
+
+  return (
+    <View style={styles.page}>
+      <View style={styles.screen}>
+        <View style={styles.art} pointerEvents="none">
+          <Image
+            source={require('@/assets/images/driver-welcome-auto-bike.png')}
+            resizeMode="contain"
+            style={styles.artImage}
+            accessible={false}
+          />
+        </View>
+        <View style={[styles.header, { paddingTop: insets.top + (compact ? 14 : 22), paddingHorizontal: horizontal }]}>
+          <View style={styles.brand} accessibilityLabel="Mana Prayanam Driver">
+            <Image source={require('@/assets/images/mana-logo.png')} style={styles.logo} resizeMode="contain" accessible={false} />
+            <View><Text style={styles.brandName}>MANA PRAYANAM</Text><Text style={styles.brandCaption}>DRIVER PARTNER</Text></View>
+          </View>
+          <Text accessibilityRole="header" style={[styles.title, { fontSize: compact ? 40 : 48, lineHeight: compact ? 43 : 51, marginTop: compact ? 18 : 28 }]}>
+            Auto or bike.{'\n'}Drive and earn.
+          </Text>
+          <Text style={[styles.subtitle, { marginTop: compact ? 18 : 24 }]}>
+            Join as an auto or bike partner.{'\n'}Get approved. Get on the road.
+          </Text>
+        </View>
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) + 8, paddingHorizontal: horizontal }]}>
+          <Pressable
+            accessibilityRole="button"
+            accessibilityLabel="Get started with driver registration"
+            onPress={() => router.push('/register')}
+            style={({ pressed }) => [styles.button, pressed && styles.pressed]}
+          >
+            <Text style={styles.buttonText}>Get Started</Text>
+          </Pressable>
+        </View>
+      </View>
+    </View>
+  );
 }
-const local = StyleSheet.create({
-  hero: { height: 210, borderRadius: 28, backgroundColor: C.tint, overflow: 'hidden', justifyContent: 'center', alignItems: 'center', marginTop: 10 }, sun: { position: 'absolute', width: 145, height: 145, borderRadius: 80, backgroundColor: '#F3D88D', right: -20, top: -35 }, vehicle: { flexDirection: 'row', alignItems: 'center', gap: 22 }, auto: { width: 90, height: 90, borderRadius: 24, backgroundColor: C.amberTint, alignItems: 'center', justifyContent: 'center', transform: [{ rotate: '-8deg' }] }, pill: { position: 'absolute', bottom: 18, flexDirection: 'row', alignItems: 'center', gap: 6, borderRadius: 99, backgroundColor: '#FFFFFF', paddingHorizontal: 14, paddingVertical: 9 }, pillText: { color: C.green, fontSize: 12, fontWeight: '700' }, step: { width: 32, height: 32, borderRadius: 16, backgroundColor: C.tint, alignItems: 'center', justifyContent: 'center' }, stepText: { color: C.green, fontWeight: '800' }, heading: { color: C.ink, fontSize: 15, fontWeight: '800' }, footer: { textAlign: 'center', color: C.muted, fontSize: 12 },
+
+const styles = StyleSheet.create({
+  page: { flex: 1, backgroundColor: LIME, alignItems: 'center' },
+  screen: { flex: 1, width: '100%', maxWidth: 560, overflow: 'hidden', backgroundColor: LIME },
+  // Keep the full illustration width and anchor the road to the screen bottom.
+  // The picture's road runs on below the auto, so the auto stays clear of the button.
+  art: { position: 'absolute', left: 0, bottom: 0, width: '100%', aspectRatio: 948 / 1769 },
+  artImage: { ...StyleSheet.absoluteFill, width: '100%', height: '100%' },
+  header: { zIndex: 1 },
+  brand: { flexDirection: 'row', alignItems: 'center', gap: 9 },
+  logo: { width: 48, height: 48, borderRadius: 12 },
+  brandName: { color: '#080A05', fontSize: 11, fontWeight: '800', letterSpacing: 1 },
+  brandCaption: { color: '#30361D', fontSize: 8, fontWeight: '700', letterSpacing: 1.9, marginTop: 3 },
+  title: { color: '#080A05', fontWeight: '800', letterSpacing: -2.3 },
+  subtitle: { color: '#14190C', fontSize: 16, lineHeight: 22, fontWeight: '500', maxWidth: 300 },
+  footer: { marginTop: 'auto', zIndex: 1, paddingTop: 12 },
+  button: { minHeight: 60, borderRadius: 23, backgroundColor: '#070805', alignItems: 'center', justifyContent: 'center', paddingHorizontal: 24, paddingVertical: 16 },
+  pressed: { opacity: 0.8, transform: [{ scale: 0.99 }] },
+  buttonText: { color: '#FFFFFF', fontSize: 16, fontWeight: '600' },
 });

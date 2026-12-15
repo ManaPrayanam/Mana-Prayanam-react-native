@@ -54,7 +54,10 @@
         {
           "locationWhenInUsePermission": "Mana Prayanam uses your location to set the ride pickup on the map."
         }
-      ]
+      ],
+      "expo-image",
+      "expo-status-bar",
+      "expo-web-browser"
     ],
     "experiments": {
       "typedRoutes": true,

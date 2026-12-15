@@ -92,9 +92,7 @@ export function AuthScreen() {
     <KeyboardAvoidingView style={s.page} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
       <View style={[s.top, { paddingTop: insets.top + (compact ? 8 : 14) }]}>
         <View style={s.bar}>
-          <View style={s.logoTile}>
-            <Image source={require('@/assets/images/logo-mark.png')} style={s.logo} resizeMode="contain" accessible={false} />
-          </View>
+          <Image source={require('@/assets/images/mana-logo.png')} style={s.logo} resizeMode="contain" accessible={false} />
           <Text style={s.brand}>{typing ? 'Log in' : 'MANA PRAYANAM'}</Text>
         </View>
         {!typing ? <>
@@ -147,8 +145,7 @@ const s = StyleSheet.create({
   page: { flex: 1, backgroundColor: color.brand },
   top: { width: '100%', maxWidth: 560, alignSelf: 'center', paddingHorizontal: 24, paddingBottom: 16 },
   bar: { flexDirection: 'row', alignItems: 'center', gap: 12, minHeight: 44 },
-  logoTile: { width: 44, height: 44, borderRadius: 12, backgroundColor: '#FFFFFF', alignItems: 'center', justifyContent: 'center' },
-  logo: { width: 34, height: 34 },
+  logo: { width: 48, height: 48, borderRadius: 12 },
   brand: { color: '#FFFFFF', fontSize: 15, fontWeight: '600', letterSpacing: 1.6 },
   title: { color: '#FFFFFF', fontSize: 40, lineHeight: 44, fontWeight: '700', letterSpacing: -0.8, marginTop: 22 },
   titleCompact: { fontSize: 32, lineHeight: 36, marginTop: 12 },

@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mana Prayanam",
     "slug": "Mana-Prayanam",
-    "version": "1.0.0",
+    "version": "0.1.0",
     "orientation": "portrait",
     "icon": "./assets/images/mana-logo.png",
     "scheme": "manaprayanam",
@@ -31,7 +31,8 @@
       ],
       "predictiveBackGestureEnabled": false,
       "softwareKeyboardLayoutMode": "pan",
-      "package": "com.anonymous.ManaPrayanam"
+      "package": "com.anonymous.ManaPrayanam",
+      "versionCode": 1
     },
     "web": {
       "output": "server",

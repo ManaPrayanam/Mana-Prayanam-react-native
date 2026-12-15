@@ -24,7 +24,7 @@ const screenOptions = {
   headerBackButtonDisplayMode: 'minimal' as const,
 };
 
-const AUTH_SCREENS = new Set(['login', 'register', 'verify-otp']);
+const AUTH_SCREENS = new Set(['welcome', 'login', 'register', 'verify-otp']);
 
 function Navigation() {
   const { session, loading } = useSession();
@@ -37,9 +37,9 @@ function Navigation() {
     const root = String(segments[0] ?? '');
 
     if (!signedIn) {
-      // Always land on login after sign-out / when logged out
+      // Logged out: start on the welcome screen
       if (!AUTH_SCREENS.has(root)) {
-        router.replace('/login');
+        router.replace('/welcome');
       }
       return;
     }
@@ -63,6 +63,7 @@ function Navigation() {
     <Stack screenOptions={screenOptions}>
       <Stack.Screen name="index" options={{ headerShown: false }} />
       <Stack.Screen name="explore" options={{ headerShown: false }} />
+      <Stack.Screen name="welcome" options={{ headerShown: false }} />
       <Stack.Screen name="login" options={{ headerShown: false }} />
       <Stack.Screen name="register" options={{ headerShown: false }} />
       <Stack.Screen name="verify-otp" options={{ headerShown: false }} />

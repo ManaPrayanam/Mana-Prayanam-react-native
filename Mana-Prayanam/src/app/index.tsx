@@ -25,7 +25,7 @@ export default function RootIndex() {
   }
 
   if (session) return <Redirect href="/(tabs)" />;
-  return <Redirect href="/login" />;
+  return <Redirect href="/welcome" />;
 }
 
 const styles = StyleSheet.create({

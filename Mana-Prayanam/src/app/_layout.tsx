@@ -8,7 +8,9 @@ import {
   configureReanimatedLogger,
   ReanimatedLogLevel,
 } from 'react-native-reanimated';
+import { useFonts } from 'expo-font';
 import { SessionProvider, useSession } from '@/auth/session';
+import { FONT_FILES } from '@/theme/fonts';
 import { color } from '@/theme/brand';
 
 configureReanimatedLogger({
@@ -27,7 +29,10 @@ const screenOptions = {
 const AUTH_SCREENS = new Set(['welcome', 'login', 'register', 'verify-otp']);
 
 function Navigation() {
-  const { session, loading } = useSession();
+  const { session, loading: sessionLoading } = useSession();
+  // DM Sans (same as the driver app). If a font fails to load, carry on with the system font.
+  const [fontsLoaded, fontError] = useFonts(FONT_FILES);
+  const loading = sessionLoading || (!fontsLoaded && !fontError);
   const signedIn = Boolean(session);
   const router = useRouter();
   const segments = useSegments();

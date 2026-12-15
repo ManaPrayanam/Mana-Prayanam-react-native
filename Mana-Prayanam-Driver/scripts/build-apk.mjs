@@ -2,13 +2,15 @@
 /**
  * Builds a release APK named after the app and its version, e.g. dist/Mana-Prayanam-0.1.0.apk.
  *
- *   npm run build:apk            next patch version (0.1.0 -> 0.1.1)
- *   npm run build:apk -- minor   next minor version (0.1.3 -> 0.2.0)
- *   npm run build:apk -- major   next major version (0.4.2 -> 1.0.0)
+ *   npm run build:apk            same version, new build (test builds)
+ *   npm run build:apk -- patch   next patch version (0.1.0 -> 0.1.1), for a small release
+ *   npm run build:apk -- minor   next minor version (0.1.3 -> 0.2.0), for new features
+ *   npm run build:apk -- major   next major version (0.4.2 -> 1.0.0), for a big release
  *
- * The version lives in app.json (expo.version). The first build of a version uses it as is;
- * after that every build moves it up. expo.android.versionCode goes up by one on every build,
- * so Android installs each new APK over the old one.
+ * The version users see lives in app.json (expo.version) and only changes when you ask.
+ * The hidden build number (expo.android.versionCode) goes up by one on every build,
+ * so Android installs each new APK over the old one. A new build of the same version
+ * replaces that version's APK in dist/.
  */
 import { spawnSync } from 'node:child_process';
 import { copyFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
@@ -20,8 +22,8 @@ const appJsonPath = join(root, 'app.json');
 const gradlePath = join(root, 'android', 'app', 'build.gradle');
 const distDir = join(root, '..', 'dist');
 
-const level = process.argv[2] ?? 'patch';
-if (!['patch', 'minor', 'major'].includes(level)) {
+const level = process.argv[2];
+if (level !== undefined && !['patch', 'minor', 'major'].includes(level)) {
   console.error(`Unknown version step "${level}". Use patch, minor or major.`);
   process.exit(1);
 }
@@ -46,9 +48,7 @@ const expo = appJson.expo;
 const fileBase = expo.name.trim().replace(/\s+/g, '-'); // "Mana Prayanam Driver" -> "Mana-Prayanam-Driver"
 const apkFor = (version) => join(distDir, `${fileBase}-${version}.apk`);
 
-// Use the current version if it has never been built; otherwise move to the next one.
-let version = expo.version;
-if (existsSync(apkFor(version)) || level !== 'patch') version = bump(version, level);
+const version = level ? bump(expo.version, level) : expo.version;
 const versionCode = (expo.android?.versionCode ?? 1) + 1;
 
 expo.version = version;

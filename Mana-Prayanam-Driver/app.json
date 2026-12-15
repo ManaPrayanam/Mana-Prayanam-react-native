@@ -2,7 +2,7 @@
   "expo": {
     "name": "Mana Prayanam Driver",
     "slug": "mana-prayanam-driver",
-    "version": "1.0.0",
+    "version": "0.1.0",
     "orientation": "portrait",
     "scheme": "manaprayanamdriver",
     "userInterfaceStyle": "light",
@@ -16,7 +16,8 @@
       "adaptiveIcon": {
         "foregroundImage": "./assets/images/mana-adaptive-icon.png",
         "backgroundColor": "#FFFFFF"
-      }
+      },
+      "versionCode": 1
     },
     "web": {
       "output": "static",

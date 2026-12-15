@@ -1,6 +1,7 @@
 import { router } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
-import { Image, Pressable, StyleSheet, Text, useWindowDimensions, View } from 'react-native';
+import { Image, Pressable, StyleSheet, useWindowDimensions, View } from 'react-native';
+import { Text } from '@/components/Text';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const LIME = '#D9EE79';
@@ -29,7 +30,7 @@ export function WelcomeScreen() {
             <Image source={require('@/assets/images/mana-logo.png')} style={styles.logo} resizeMode="contain" accessible={false} />
             <View><Text style={styles.brandName}>MANA PRAYANAM</Text><Text style={styles.brandCaption}>RIDES IN ELURU</Text></View>
           </View>
-          <Text accessibilityRole="header" style={[styles.title, { fontSize: compact ? 40 : 48, lineHeight: compact ? 43 : 51, marginTop: compact ? 18 : 28 }]}>
+          <Text accessibilityRole="header" style={[styles.title, { fontSize: compact ? 36 : 42, lineHeight: compact ? 40 : 46, marginTop: compact ? 18 : 28 }]}>
             Auto or bike.{'\n'}Ride in minutes.
           </Text>
           <Text style={[styles.subtitle, { marginTop: compact ? 18 : 24 }]}>
